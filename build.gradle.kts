@@ -4,10 +4,16 @@ plugins {
 
 repositories {
     mavenCentral()
+    mavenLocal {
+        content {
+            includeModule("io.github.cbdyzj", "niui")
+            includeModule("io.github.cbdyzj", "niui-icons")
+        }
+    }
 }
 
 dependencies {
-    implementation("io.github.cbdyzj:niui:0.0.2")
+    implementation("io.github.cbdyzj:niui:0.0.3")
     implementation("com.google.code.gson:gson:2.13.2")
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
@@ -24,6 +30,12 @@ tasks.withType<JavaCompile>().configureEach {
 
 tasks.test {
     useJUnitPlatform()
+}
+
+tasks.processResources {
+    from("assets/AppIcon.png") {
+        into("npmup")
+    }
 }
 
 application {

@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import niui.App;
+import niui.Bitmap;
 import niui.ButtonVariant;
 import niui.ChoiceList;
 import niui.ContainerStyle;
@@ -38,7 +39,7 @@ public final class Npmup implements App {
     private record UpgradeSummary(int succeeded, int failed, boolean interrupted) {}
     private enum Operation { IDLE, SCANNING, UPGRADING }
 
-    private record Appearance(Theme theme, int workspace, int edge, int well, int highlight, int brand,
+    private record Appearance(Theme theme, int workspace, int edge, int well, int highlight,
             int blue, int red, int gold, int plum) {
         ContainerStyle card(float padding, float gap) {
             return this.theme.card().padding(padding).gap(gap);
@@ -53,13 +54,13 @@ public final class Npmup implements App {
             0x8FB3C0D0, 0xFFFFFFFF, 0xFFE0E3E8, 0xFF151920, 0xFF555E6D,
             0xFF1461D4, 0xFF0F56C2, 0xFF104898, 0xFFFFFFFF, 0xFF256DDE,
             0x110E2344, 0x230E2344, 0x455C82BA, METRICS),
-            0xFFF4F5F7, 0xAFFFFFFF, 0xFFF0F2F5, 0xFFE4EEFF, 0xFF1461D4,
+            0xFFF4F5F7, 0xAFFFFFFF, 0xFFF0F2F5, 0xFFE4EEFF,
             0xFF1455B3, 0xFF9D3542, 0xFF774B19, 0xFF7446A0);
     private static final Appearance DARK = new Appearance(new Theme(
             0xB7253449, 0xFF21262F, 0xFF363D49, 0xFFF4F5F7, 0xFFB4BECF,
             0xFF2165C3, 0xFF246DD0, 0xFF184E9C, 0xFFFFFFFF, 0xFF84B4FF,
             0x21000000, 0x34000000, 0x40558DDB, METRICS),
-            0xFF191D24, 0x983A4354, 0xFF2D343F, 0xFF253B59, 0xFF2165C3,
+            0xFF191D24, 0x983A4354, 0xFF2D343F, 0xFF253B59,
             0xFFA5C8FF, 0xFFF2A1A9, 0xFFF1CA85, 0xFFE2BBFF);
     private static final ContainerStyle TRANSPARENT = ContainerStyle.column();
 
@@ -69,6 +70,7 @@ public final class Npmup implements App {
             .map(language -> language.label).toList());
 
     private final Path home;
+    private final Bitmap appIcon;
     // Owned by the worker. Upgrades reuse the command environment from the preceding scan.
     private PackageService packages;
     private final Path settingsPath;
@@ -95,9 +97,13 @@ public final class Npmup implements App {
     private UpgradeSummary upgradeSummary;
     private String scanError = "";
 
-    private Npmup(Path home, ExecutorService worker) {
+    private Npmup(Path home, ExecutorService worker) throws IOException {
         this.home = home;
         this.worker = worker;
+        try (var icon = Npmup.class.getResourceAsStream("AppIcon.png")) {
+            if (icon == null) throw new IOException("Missing AppIcon.png");
+            this.appIcon = Bitmap.fromPng(icon);
+        }
         this.settingsPath = Settings.path(home);
         try {
             this.settings = Settings.load(this.settingsPath);
@@ -110,7 +116,7 @@ public final class Npmup implements App {
         this.messages = new Messages(this.settings.language());
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws IOException {
         try (var worker = Executors.newSingleThreadExecutor()) {
             var home = Path.of(System.getProperty("user.home"));
             var app = new Npmup(home, worker);
@@ -166,10 +172,10 @@ public final class Npmup implements App {
         var brandHeight = 50f;
         var gap = 12f;
         ui.space(top);
-        ui.container(ui.availableWidth(), brandHeight, TRANSPARENT, () -> ui.row(10, () -> {
-            ui.space(2);
-            mark(ui, 36, Icons.ARROW_UP, appearance.brand(), 0xFFFFFFFF);
+        ui.container(ui.availableWidth(), brandHeight, TRANSPARENT, () -> ui.row(8, () -> {
+            ui.image(this.appIcon, 40, 40);
             ui.column(ui.availableWidth(), 0, () -> {
+                ui.space(2);
                 ui.label("npmup", 21, true, ui.theme().text(), 22);
                 ui.label(this.text("app.caption"), 11, false, ui.theme().muted(), 14);
             });
