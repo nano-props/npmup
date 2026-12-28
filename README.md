@@ -6,7 +6,7 @@ npmup checks and updates global npm, pnpm, and Bun packages on Apple silicon Mac
 
 ## Run
 
-Use JDK 25 and keep the niui checkout alongside npmup. Run from the npmup directory.
+Use JDK 25. Run from the npmup directory.
 
 ```sh
 ./gradlew run
@@ -18,7 +18,7 @@ Use GraalVM for JDK 25 with Native Image.
 
 ```sh
 ./build.sh
-open build/macos/npmup.app
+open build/macos/NPMUP.app
 ```
 
 Run `./gradlew test` for the tests.

@@ -25,8 +25,8 @@ for jar in "$PWD"/build/install/npmup/lib/*.jar; do
 done
 
 binary="$PWD/build/native/npmup"
-app="$PWD/build/macos/npmup.app"
-mkdir -p "$(dirname "$binary")" "$app/Contents/MacOS"
+app="$PWD/build/macos/NPMUP.app"
+mkdir -p "$(dirname "$binary")" "$(dirname "$app")"
 
 "$native_image" \
     --enable-native-access=ALL-UNNAMED \
@@ -36,42 +36,24 @@ mkdir -p "$(dirname "$binary")" "$app/Contents/MacOS"
     -o "$binary" \
     npmup.Npmup
 
-install -m 755 "$binary" "$app/Contents/MacOS/npmup"
-cat > "$app/Contents/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleIdentifier</key>
-    <string>io.github.cbdyzj.npmup</string>
-    <key>CFBundleName</key>
-    <string>npmup</string>
-    <key>CFBundleDisplayName</key>
-    <string>npmup</string>
-    <key>CFBundleExecutable</key>
-    <string>npmup</string>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
-    <key>CFBundleVersion</key>
-    <string>1</string>
-    <key>CFBundleDevelopmentRegion</key>
-    <string>en</string>
-    <key>CFBundleLocalizations</key>
-    <array>
-        <string>en</string>
-        <string>zh-Hans</string>
-        <string>ja</string>
-        <string>ko</string>
-    </array>
-    <key>NSHighResolutionCapable</key>
-    <true/>
-</dict>
-</plist>
-PLIST
+staging=$(mktemp -d "$(dirname "$app")/.npmup.XXXXXX")
+trap 'rm -rf -- "$staging"' EXIT
+bundle="$staging/NPMUP.app"
+iconset="$staging/AppIcon.iconset"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$iconset"
+for size in 16 32 128 256 512; do
+    retina=$((size * 2))
+    sips -z "$size" "$size" assets/AppIcon.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
+    sips -z "$retina" "$retina" assets/AppIcon.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$iconset" -o "$bundle/Contents/Resources/AppIcon.icns"
 
-plutil -lint "$app/Contents/Info.plist"
-codesign --force --sign - "$app"
+install -m 755 "$binary" "$bundle/Contents/MacOS/npmup"
+install -m 644 assets/Info.plist "$bundle/Contents/Info.plist"
+
+plutil -lint "$bundle/Contents/Info.plist"
+codesign --force --sign - "$bundle"
+rm -rf -- "$app"
+mv -- "$bundle" "$app"
 codesign --verify --strict "$app"
 printf '\nBinary: %s\nApp: %s\n' "$binary" "$app"

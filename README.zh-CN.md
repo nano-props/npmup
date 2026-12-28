@@ -6,7 +6,7 @@ npmup 用于在 Apple 芯片 Mac 上检查和更新 npm、pnpm、Bun 全局包�
 
 ## 启动
 
-使用 JDK 25，将 niui 源码放在 npmup 的同级目录，然后在 npmup 目录运行。
+使用 JDK 25，在 npmup 目录运行。
 
 ```sh
 ./gradlew run
@@ -18,7 +18,7 @@ npmup 用于在 Apple 芯片 Mac 上检查和更新 npm、pnpm、Bun 全局包�
 
 ```sh
 ./build.sh
-open build/macos/npmup.app
+open build/macos/NPMUP.app
 ```
 
 运行 `./gradlew test` 执行测试。
