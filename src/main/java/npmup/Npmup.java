@@ -1,0 +1,689 @@
+package npmup;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import niui.App;
+import niui.ButtonVariant;
+import niui.ChoiceList;
+import niui.ContainerStyle;
+import niui.DialogState;
+import niui.Niui;
+import niui.ScrollOptions;
+import niui.ScrollState;
+import niui.SelectState;
+import niui.TextFieldState;
+import niui.Theme;
+import niui.Tone;
+import niui.Ui;
+import niui.icons.Icon;
+import niui.icons.Icons;
+
+/// A window for reviewing and applying global package updates.
+public final class Npmup implements App {
+    private enum View {
+        UPDATES, INSTALLED, ACTIVITY, SETTINGS;
+
+        boolean packages() { return this == UPDATES || this == INSTALLED; }
+    }
+    private record UpgradeSummary(int succeeded, int failed, boolean interrupted) {}
+    private enum Operation { IDLE, SCANNING, UPGRADING }
+
+    private record Appearance(Theme theme, int workspace, int edge, int well, int highlight, int brand,
+            int blue, int red, int gold, int plum) {
+        ContainerStyle card(float padding, float gap) {
+            return this.theme.card().padding(padding).gap(gap);
+        }
+    }
+
+    private static final float HEADER_HEIGHT = 60, SUMMARY_HEIGHT = 74, PANEL_GAP = 14;
+    private static final float TABLE_HEADER = 32, PACKAGE_ROW = 40;
+    private static final float SIDEBAR_WIDTH = 150, MENU_GAP = 4;
+    private static final Theme.Metrics METRICS = new Theme.Metrics(34, 32, 5, 11, 17, 8);
+    private static final Appearance LIGHT = new Appearance(new Theme(
+            0x8FB3C0D0, 0xFFFFFFFF, 0xFFE0E3E8, 0xFF151920, 0xFF555E6D,
+            0xFF1461D4, 0xFF0F56C2, 0xFF104898, 0xFFFFFFFF, 0xFF256DDE,
+            0x110E2344, 0x230E2344, 0x455C82BA, METRICS),
+            0xFFF4F5F7, 0xAFFFFFFF, 0xFFF0F2F5, 0xFFE4EEFF, 0xFF1461D4,
+            0xFF1455B3, 0xFF9D3542, 0xFF774B19, 0xFF7446A0);
+    private static final Appearance DARK = new Appearance(new Theme(
+            0xB7253449, 0xFF21262F, 0xFF363D49, 0xFFF4F5F7, 0xFFB4BECF,
+            0xFF2165C3, 0xFF246DD0, 0xFF184E9C, 0xFFFFFFFF, 0xFF84B4FF,
+            0x21000000, 0x34000000, 0x40558DDB, METRICS),
+            0xFF191D24, 0x983A4354, 0xFF2D343F, 0xFF253B59, 0xFF2165C3,
+            0xFFA5C8FF, 0xFFF2A1A9, 0xFFF1CA85, 0xFFE2BBFF);
+    private static final ContainerStyle TRANSPARENT = ContainerStyle.column();
+
+    private static final Settings.Language[] LANGUAGES = Settings.Language.values();
+    private static final Niui.Appearance[] APPEARANCES = Niui.Appearance.values();
+    private static final ChoiceList LANGUAGE_CHOICES = new ChoiceList(Arrays.stream(LANGUAGES)
+            .map(language -> language.label).toList());
+
+    private final Path home;
+    // Owned by the worker. Upgrades reuse the command environment from the preceding scan.
+    private PackageService packages;
+    private final Path settingsPath;
+    private final SelectState languageChoice;
+    private Settings settings;
+    private Messages messages;
+    private String settingsError = "";
+    private final ExecutorService worker;
+    private final ConcurrentLinkedQueue<Runnable> events = new ConcurrentLinkedQueue<>();
+    private final ScrollState packagesScroll = new ScrollState();
+    private final ScrollState activityScroll = new ScrollState();
+    private final ScrollState confirmationScroll = new ScrollState();
+    private final TextFieldState search = new TextFieldState("");
+    private final DialogState confirmation = new DialogState();
+    private final Set<GlobalPackage.Key> selected = new HashSet<>();
+    private final List<String> activity = new ArrayList<>();
+
+    private PackageService.Scan report = PackageService.Scan.EMPTY;
+    private PackageManager manager;
+    private View view = View.UPDATES;
+    private Operation operation = Operation.IDLE;
+    private boolean scanned;
+    private List<GlobalPackage> pending = List.of();
+    private UpgradeSummary upgradeSummary;
+    private String scanError = "";
+
+    private Npmup(Path home, ExecutorService worker) {
+        this.home = home;
+        this.worker = worker;
+        this.settingsPath = Settings.path(home);
+        try {
+            this.settings = Settings.load(this.settingsPath);
+        } catch (IOException e) {
+            this.settings = new Settings(Niui.Appearance.SYSTEM, Settings.Language.system());
+            this.settingsError = "settings.readError";
+            System.err.println(e);
+        }
+        this.languageChoice = new SelectState(this.settings.language().ordinal());
+        this.messages = new Messages(this.settings.language());
+    }
+
+    public static void main(String[] args) {
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            var home = Path.of(System.getProperty("user.home"));
+            var app = new Npmup(home, worker);
+            var window = new Niui.WindowOptions("npmup", 1080, 696, 760, 520, Niui.WindowStyle.MATERIAL);
+            try {
+                app.scan();
+                Niui.run(window, app);
+            } finally {
+                // Checks are read-only. Let a confirmed installation finish after the window closes.
+                if (app.operation != Operation.UPGRADING) worker.shutdownNow();
+            }
+        }
+    }
+
+    private String text(String key, Object... values) { return this.messages.get(key, values); }
+
+    @Override
+    public void ui(Ui ui) {
+        for (Runnable event; (event = this.events.poll()) != null; ) event.run();
+
+        var dark = switch (this.settings.appearance()) {
+            case SYSTEM -> ui.darkAppearance();
+            case LIGHT -> false;
+            case DARK -> true;
+        };
+        var appearance = dark ? DARK : LIGHT;
+        ui.appearance(this.settings.appearance());
+        ui.theme(appearance.theme());
+        var height = ui.height() - 20;
+        ui.space(10);
+        ui.row(0, () -> {
+            ui.space(12);
+            var sidebarWidth = ui.width() < 860 ? SIDEBAR_WIDTH - 8 : SIDEBAR_WIDTH;
+            ui.column(sidebarWidth, 0, () -> this.sidebar(ui, appearance, height));
+            ui.space(12);
+            ui.container(ui.availableWidth() - 10, height,
+                    ContainerStyle.column().rounded(24).padding(22).gap(PANEL_GAP)
+                            .background(appearance.workspace()).border(appearance.edge()), () -> {
+                        var bodyHeight = height - 44;
+                        switch (this.view) {
+                            case UPDATES, INSTALLED -> this.showPackages(ui, appearance, bodyHeight);
+                            case ACTIVITY -> this.showActivity(ui, appearance, bodyHeight);
+                            case SETTINGS -> this.showSettings(ui, appearance, bodyHeight);
+                        }
+                    });
+        });
+        this.confirm(ui);
+        if (this.busy()) ui.requestFrameAfter(125);
+    }
+
+    private void sidebar(Ui ui, Appearance appearance, float height) {
+        var top = 46f;
+        var brandHeight = 50f;
+        var gap = 12f;
+        ui.space(top);
+        ui.container(ui.availableWidth(), brandHeight, TRANSPARENT, () -> ui.row(10, () -> {
+            ui.space(2);
+            mark(ui, 36, Icons.ARROW_UP, appearance.brand(), 0xFFFFFFFF);
+            ui.column(ui.availableWidth(), 0, () -> {
+                ui.label("npmup", 21, true, ui.theme().text(), 22);
+                ui.label(this.text("app.caption"), 11, false, ui.theme().muted(), 14);
+            });
+        }));
+        ui.space(gap);
+        var available = this.report.available();
+        ui.column(ui.availableWidth(), MENU_GAP, () -> {
+            ui.key("all", () -> this.managerItem(ui, null, appearance.blue(), this.text("nav.all")));
+            for (var source : available) {
+                ui.key(source, () -> this.managerItem(ui, source, switch (source) {
+                    case NPM -> appearance.red();
+                    case PNPM -> appearance.gold();
+                    case BUN -> appearance.plum();
+                }, source.command));
+            }
+        });
+
+        var navigationHeight = (available.size() + 1) * ui.theme().metrics().rowHeight() + available.size() * MENU_GAP;
+        ui.space(Math.max(8, height - top - brandHeight - gap - navigationHeight - 2 * ui.theme().metrics().rowHeight() - MENU_GAP - 21));
+        ui.separator();
+        ui.space(8);
+        var errors = this.report.errors().size() + (this.scanError.isEmpty() ? 0 : 1);
+        ui.key(View.ACTIVITY, () -> {
+            if (ui.navItem(this.text("nav.activity"), Icons.LIST, appearance.blue(),
+                    errors == 0 ? "" : Integer.toString(errors), this.view == View.ACTIVITY)) {
+                this.view = View.ACTIVITY;
+                ui.requestFrameAfter(1);
+            }
+        });
+        ui.space(MENU_GAP);
+        ui.key(View.SETTINGS, () -> {
+            if (ui.navItem(this.text("nav.settings"), Icons.SETTINGS, appearance.blue(), "", this.view == View.SETTINGS)) {
+                this.view = View.SETTINGS;
+                ui.requestFrameAfter(1);
+            }
+        });
+    }
+
+    private void showSettings(Ui ui, Appearance appearance, float height) {
+        ui.container(ui.availableWidth(), HEADER_HEIGHT, TRANSPARENT,
+                () -> ui.label(this.text("nav.settings"), 28, true, ui.theme().text(), 34));
+        ui.container(ui.availableWidth(), height - HEADER_HEIGHT - PANEL_GAP, appearance.card(18, 12), () -> {
+            ui.caption(this.text("settings.appearance"));
+            var current = this.settings.appearance().ordinal();
+            var next = ui.segmented(current, this.text("settings.system"),
+                    this.text("settings.light"), this.text("settings.dark"));
+            if (next != current) this.changeSettings(ui, new Settings(APPEARANCES[next], this.settings.language()));
+
+            ui.separator();
+            ui.caption(this.text("settings.language"));
+            if (ui.select(this.languageChoice, this.text("settings.language"), LANGUAGE_CHOICES)) {
+                this.changeSettings(ui, new Settings(this.settings.appearance(), LANGUAGES[this.languageChoice.index()]));
+            }
+            if (!this.settingsError.isEmpty()) ui.alert(this.text(this.settingsError), Tone.WARNING);
+        });
+    }
+
+    private void changeSettings(Ui ui, Settings next) {
+        this.settings = next;
+        this.messages = new Messages(next.language());
+        try {
+            next.save(this.settingsPath);
+            this.settingsError = "";
+        } catch (IOException e) {
+            this.settingsError = "settings.saveError";
+            System.err.println(e);
+        }
+        ui.requestFrameAfter(1);
+    }
+
+    private void managerItem(Ui ui, PackageManager source, int color, String label) {
+        var updates = this.report.items().stream()
+                .filter(item -> source == null || source == item.manager())
+                .filter(GlobalPackage::upgradable).count();
+        if (ui.navItem(label, Icons.PACKAGE, color, Long.toString(updates),
+                this.view.packages() && this.manager == source)) {
+            this.manager = source;
+            if (!this.view.packages()) this.view = View.UPDATES;
+            this.packagesScroll.offset(0);
+            ui.requestFrameAfter(1);
+        }
+    }
+
+    private void showPackages(Ui ui, Appearance appearance, float height) {
+        var packages = this.report.items().stream()
+                .filter(item -> this.manager == null || this.manager == item.manager()).toList();
+        var compact = ui.availableWidth() < 620;
+        var headerHeight = compact ? 98 : HEADER_HEIGHT;
+        var scanLabel = this.text("packages.scan");
+        var scanWidth = ui.buttonWidth(scanLabel, Icons.REFRESH);
+        ui.container(ui.availableWidth(), headerHeight, TRANSPARENT, () -> {
+            if (compact) {
+                this.packageTitle(ui, packages.size());
+                ui.space(10);
+                this.packageToolbar(ui, scanLabel, scanWidth);
+            } else {
+                var searchWidth = Math.clamp(ui.availableWidth() * 0.24f, 154, 220);
+                var toolbarWidth = searchWidth + 8 + scanWidth;
+                ui.row(12, () -> {
+                    ui.column(ui.availableWidth() - toolbarWidth - 12, 0,
+                            () -> this.packageTitle(ui, packages.size()));
+                    ui.column(toolbarWidth, 0, () -> {
+                        ui.space((HEADER_HEIGHT - ui.theme().metrics().controlHeight()) / 2);
+                        this.packageToolbar(ui, scanLabel, scanWidth);
+                    });
+                });
+            }
+        });
+
+        this.showStatus(ui, appearance, packages);
+        this.packageList(ui, appearance, this.visiblePackages(packages), height - headerHeight - SUMMARY_HEIGHT - 2 * PANEL_GAP);
+    }
+
+    private void packageTitle(Ui ui, int count) {
+        ui.label(this.manager == null ? this.text("packages.title")
+                : this.text("packages.manager", this.manager.command), 28, true, ui.theme().text(), 34);
+        if (this.scanned) ui.label(this.text("packages.installedCount", count), 13, false, ui.theme().muted(), 18);
+    }
+
+    private void packageToolbar(Ui ui, String scanLabel, float scanWidth) {
+        ui.row(8, () -> {
+            ui.column(ui.availableWidth() - scanWidth - 8, 0, () -> {
+                if (ui.textInput(this.search, this.text("packages.search"), Icons.SEARCH).changed()) {
+                    this.packagesScroll.offset(0);
+                }
+            });
+            if (ui.button(scanLabel, ButtonVariant.SECONDARY, Icons.REFRESH, !this.busy())) this.scan();
+        });
+    }
+
+    private void showStatus(Ui ui, Appearance appearance, List<GlobalPackage> packages) {
+        var updates = packages.stream().filter(GlobalPackage::upgradable).toList();
+        var major = updates.stream().filter(item -> item.kind() == Version.UpdateKind.MAJOR).count();
+        var minor = updates.stream().filter(item -> item.kind() == Version.UpdateKind.MINOR).count();
+        var patch = updates.size() - major - minor;
+        var title = updates.isEmpty() ? this.text("summary.none") : this.text("summary.updates", updates.size());
+        var detail = new ArrayList<String>();
+        if (major > 0) detail.add(this.text("summary.major", major));
+        if (minor > 0) detail.add(this.text("summary.minor", minor));
+        if (patch > 0) detail.add(this.text("summary.patch", patch));
+        var checked = packages.stream().filter(item -> item.latest() != null).count();
+        var subtitle = detail.isEmpty() ? this.text("summary.checked", checked) : String.join("  ·  ", detail);
+        var symbol = updates.isEmpty() ? Icons.CHECK : Icons.ARROW_UP;
+
+        if (this.operation == Operation.SCANNING) {
+            title = this.text("summary.scanning");
+            subtitle = this.text("summary.scanningDetail");
+            symbol = Icons.REFRESH;
+        } else if (this.operation == Operation.UPGRADING) {
+            title = this.text("summary.upgrading");
+            subtitle = this.activity.isEmpty() ? this.text("summary.verifying") : this.activity.getLast();
+            symbol = Icons.ARROW_UP;
+        } else if (!this.scanError.isEmpty() || !this.report.errors().isEmpty()) {
+            title = updates.isEmpty() ? this.text("summary.scanIssue") : title;
+            subtitle = this.text("summary.seeActivity");
+            symbol = Icons.WARNING;
+        } else if (this.scanned && this.report.available().isEmpty()) {
+            title = this.text("summary.noManagers");
+            subtitle = this.text("summary.addToPath");
+            symbol = Icons.WARNING;
+        }
+
+        var statusTitle = title;
+        var statusDetail = subtitle;
+        var statusMark = symbol;
+        ui.container(ui.availableWidth(), SUMMARY_HEIGHT, appearance.card(16, 0), () -> ui.row(12, () -> {
+            mark(ui, 42, statusMark, appearance.highlight(), appearance.blue(), this.operation == Operation.SCANNING);
+            ui.column(ui.availableWidth(), 0, () -> {
+                ui.label(statusTitle, 17, true, ui.theme().text(), 23);
+                ui.label(statusDetail, 13, false, ui.theme().muted(), 19);
+            });
+        }));
+    }
+
+    private void packageList(Ui ui, Appearance appearance, List<GlobalPackage> rows, float maxHeight) {
+        var tab = this.view == View.INSTALLED ? 1 : 0;
+        var candidates = rows.stream().filter(GlobalPackage::upgradable).toList();
+        var allSelected = !candidates.isEmpty()
+                && candidates.stream().allMatch(item -> this.selected.contains(item.key()));
+        var showFooter = !candidates.isEmpty() || !this.selected.isEmpty();
+        var padding = 16f;
+        var tabsHeight = ui.theme().metrics().controlHeight() + ui.theme().metrics().spacing() * 0.75f;
+        var footerHeight = showFooter ? ui.theme().metrics().controlHeight() + 14 : 0;
+        var tableHeight = rows.isEmpty() ? 54 : TABLE_HEADER + rows.size() * PACKAGE_ROW;
+        var available = maxHeight - 2 * padding - tabsHeight - 10 - footerHeight;
+        // Show whole rows when the viewport is at rest. Wheel and trackpad scrolling remain continuous.
+        if (!rows.isEmpty() && available >= TABLE_HEADER + PACKAGE_ROW) {
+            available = TABLE_HEADER + (float) Math.floor((available - TABLE_HEADER) / PACKAGE_ROW) * PACKAGE_ROW;
+        }
+        var contents = Math.min(tableHeight, available);
+        var height = contents + 2 * padding + tabsHeight + 10 + footerHeight;
+
+        ui.container(ui.availableWidth(), height, appearance.card(padding, 0), () -> {
+            ui.row(0, () -> {
+                ui.column(228, 0, () -> {
+                    var next = ui.segmented(tab, this.text("tab.updates"), this.text("tab.installed"));
+                    if (next != tab) {
+                        this.view = next == 1 ? View.INSTALLED : View.UPDATES;
+                        this.packagesScroll.offset(0);
+                        ui.requestFrameAfter(1);
+                    }
+                });
+                if (!candidates.isEmpty()) {
+                    var label = allSelected ? this.text("selection.clear") : this.text("selection.select");
+                    ui.space(ui.availableWidth() - ui.buttonWidth(label, null));
+                    ui.column(ui.availableWidth(), 0, () -> {
+                        ui.space((tabsHeight - ui.theme().metrics().controlHeight()) / 2);
+                        if (ui.button(label, ButtonVariant.GHOST, !this.busy())) {
+                            for (var item : candidates) this.setSelected(item, !allSelected);
+                            ui.requestFrameAfter(1);
+                        }
+                    });
+                }
+            });
+            ui.space(10);
+            if (rows.isEmpty()) this.emptyList(ui, contents);
+            else this.packageTable(ui, appearance, rows, !candidates.isEmpty(), contents);
+            if (showFooter) this.selectionFooter(ui);
+        });
+    }
+
+    private void emptyList(Ui ui, float height) {
+        var message = this.operation == Operation.SCANNING ? this.text("empty.scanning")
+                : !this.search.text().isBlank() ? this.text("empty.search")
+                : this.view == View.INSTALLED ? this.text("empty.installed")
+                : this.text("empty.updates");
+        ui.container(ui.availableWidth(), height, ContainerStyle.column().padding(10),
+                () -> ui.label(message, 13, false, ui.theme().muted(), height - 20));
+    }
+
+    private void selectionFooter(Ui ui) {
+        ui.space(14);
+        ui.row(0, () -> {
+            var buttonWidth = ui.buttonWidth(this.text("selection.upgrade"), Icons.ARROW_UP);
+            ui.column(ui.availableWidth() - buttonWidth, 0,
+                    () -> ui.label(this.text("selection.count", this.selected.size()), 13, false,
+                            ui.theme().muted(), ui.theme().metrics().controlHeight()));
+            if (ui.button(this.text("selection.upgrade"), ButtonVariant.PRIMARY, Icons.ARROW_UP,
+                    !this.busy() && !this.selected.isEmpty())) {
+                this.pending = this.report.items().stream().filter(item -> this.selected.contains(item.key())).toList();
+                this.confirmationScroll.offset(0);
+                this.confirmation.open();
+            }
+        });
+    }
+
+    private void packageTable(Ui ui, Appearance appearance, List<GlobalPackage> rows,
+            boolean showUpdates, float height) {
+        var widths = PackageColumns.fit(ui.availableWidth(), showUpdates);
+        var muted = ui.theme().muted();
+        ui.container(ui.availableWidth(), TABLE_HEADER, ContainerStyle.column().rounded(8).background(appearance.well()),
+                () -> widths.show(ui, () -> widths.alignName(ui,
+                        () -> ui.label(this.text("column.package"), 12, true, muted, TABLE_HEADER)),
+                        () -> ui.label(this.text("column.source"), 12, true, muted, TABLE_HEADER),
+                        () -> ui.label(this.text("column.current"), 12, true, muted, TABLE_HEADER),
+                        () -> ui.label(this.text("column.target"), 12, true, muted, TABLE_HEADER),
+                        () -> ui.label(this.text("column.status"), 12, true, muted, TABLE_HEADER)));
+        ui.virtualList(this.packagesScroll, height - TABLE_HEADER, PACKAGE_ROW, rows.size(),
+                index -> rows.get(index).key(), index -> {
+                    this.packageRow(ui, rows.get(index), widths);
+                    if (index + 1 < rows.size()) ui.separator();
+                });
+    }
+
+    private List<GlobalPackage> visiblePackages(List<GlobalPackage> packages) {
+        var query = this.search.text().strip().toLowerCase(Locale.ROOT);
+        return packages.stream()
+                .filter(item -> this.view == View.INSTALLED || item.upgradable())
+                .filter(item -> item.name().toLowerCase(Locale.ROOT).contains(query))
+                .toList();
+    }
+
+    private void packageRow(Ui ui, GlobalPackage item, PackageColumns widths) {
+        var theme = ui.theme();
+        float height = PACKAGE_ROW - 1;
+        widths.show(ui, () -> {
+            if (item.upgradable() && !this.busy()) {
+                var checked = this.selected.contains(item.key());
+                var next = ui.checkbox(item.name(), checked, height);
+                if (next != checked) {
+                    this.setSelected(item, next);
+                    ui.requestFrameAfter(1);
+                }
+            } else {
+                widths.alignName(ui, () -> ui.label(item.name(), 13, false, theme.text(), height));
+            }
+        }, () -> ui.label(item.manager().command, 13, false, theme.muted(), height),
+                () -> ui.label(item.current() == null ? this.text("status.unknown") : item.current(),
+                        13, false, theme.text(), height),
+                () -> ui.label(item.upgradable() ? item.latest() : "—", 13, item.upgradable(),
+                        item.upgradable() ? theme.text() : theme.muted(), height),
+                () -> this.packageStatus(ui, item, height));
+    }
+
+    private void packageStatus(Ui ui, GlobalPackage item, float height) {
+        if (item.upgradable() || item.error() != null) {
+            ui.space((height - 24) / 2);
+            if (item.error() != null) ui.badge(this.text("status.error"), Tone.DANGER);
+            else switch (item.kind()) {
+                case MAJOR -> ui.badge(this.text("status.major"), Tone.WARNING);
+                case MINOR -> ui.badge(this.text("status.minor"), Tone.INFO);
+                case PATCH -> ui.badge(this.text("status.patch"), Tone.SUCCESS);
+            }
+            return;
+        }
+
+        String label = item.skip() == null
+                ? item.current().equals(item.latest()) ? this.text("status.current") : this.text("status.noStable")
+                : switch (item.skip()) {
+                    case PACKAGE_MANAGER -> this.text("status.manager");
+                    case PRERELEASE -> this.text("status.prerelease");
+                    case UNSUPPORTED -> this.text("status.unsupported");
+                    case CUSTOM_SOURCE -> this.text("status.custom");
+                };
+        ui.label(label, 12, false, ui.theme().muted(), height);
+    }
+
+    /// One grid for both headings and rows. The last column leaves room for the overlay thumb.
+    private record PackageColumns(float name, float source, float version, float status, boolean targets) {
+        private static final float INSET = 12;
+        private static final float TRAILING = 16;
+
+        static PackageColumns fit(float width, boolean targets) {
+            var source = Math.clamp(width * 0.12f, 58, 110);
+            var version = Math.clamp(width * 0.14f, 72, 132);
+            var status = Math.clamp(width * 0.16f, 100, 140);
+            var name = width - INSET - TRAILING - source - status - version * (targets ? 2 : 1);
+            return new PackageColumns(name, source, version, status, targets);
+        }
+
+        void alignName(Ui ui, Runnable label) {
+            ui.row(0, () -> {
+                ui.space(this.targets ? 24 : 0);
+                label.run();
+            });
+        }
+
+        void show(Ui ui, Runnable name, Runnable source, Runnable current, Runnable target, Runnable status) {
+            ui.row(0, () -> {
+                ui.space(INSET);
+                cell(ui, this.name, name);
+                cell(ui, this.source, source);
+                cell(ui, this.version, current);
+                if (this.targets) cell(ui, this.version, target);
+                ui.column(this.status, 0, status);
+            });
+        }
+
+        private static void cell(Ui ui, float width, Runnable content) {
+            ui.column(width, 0, () -> ui.column(ui.availableWidth() - 12, 0, content));
+        }
+    }
+
+    private void showActivity(Ui ui, Appearance appearance, float height) {
+        var lines = new ArrayList<String>();
+        if (!this.scanError.isEmpty()) lines.add(this.scanError);
+        lines.addAll(this.report.errors());
+        lines.addAll(this.activity);
+
+        var copyWidth = ui.buttonWidth(this.text("activity.copy"), Icons.COPY);
+        var copySpace = lines.isEmpty() ? 0 : copyWidth + 10;
+        ui.container(ui.availableWidth(), HEADER_HEIGHT, TRANSPARENT, () -> ui.row(0, () -> {
+            ui.column(ui.availableWidth() - copySpace, 0, () -> {
+                ui.label(this.text("nav.activity"), 28, true, ui.theme().text(), 34);
+                if (this.upgradeSummary != null) {
+                    var summary = this.upgradeSummary;
+                    var label = summary.interrupted ? this.text("activity.interrupted")
+                            : this.text("activity.result", summary.succeeded, summary.failed);
+                    ui.label(label, 13, false, ui.theme().muted(), 18);
+                } else if (this.operation == Operation.UPGRADING) {
+                    ui.label(this.text("summary.upgrading"), 13, false, ui.theme().muted(), 18);
+                }
+            });
+            if (!lines.isEmpty()) {
+                ui.space(10);
+                ui.column(ui.availableWidth(), 0, () -> {
+                    ui.space((HEADER_HEIGHT - ui.theme().metrics().controlHeight()) / 2);
+                    ui.copyButton(this.text("activity.copy"), String.join("\n", lines));
+                });
+            }
+        }));
+        var logHeight = lines.isEmpty() ? 92 : height - HEADER_HEIGHT - PANEL_GAP;
+        ui.container(ui.availableWidth(), logHeight, appearance.card(19, 8), () -> {
+            if (lines.isEmpty()) {
+                ui.row(12, () -> {
+                    mark(ui, 42, Icons.LIST, appearance.highlight(), appearance.blue());
+                    ui.column(ui.availableWidth(), 0, () -> {
+                        ui.label(this.text("activity.empty"), 17, true, ui.theme().text(), 23);
+                        ui.label(this.text("activity.detail"), 13, false, ui.theme().muted(), 19);
+                    });
+                });
+                return;
+            }
+            ui.scroll(this.activityScroll, logHeight - 38, new ScrollOptions(ScrollOptions.Scrollbar.HOVER, true), () -> {
+                for (var line : lines) {
+                    ui.paragraph(line, 13, ui.theme().text());
+                }
+            });
+        });
+    }
+
+    private static void mark(Ui ui, float size, Icon icon, int fill, int ink) {
+        mark(ui, size, icon, fill, ink, false);
+    }
+
+    private static void mark(Ui ui, float size, Icon icon, int fill, int ink, boolean spinning) {
+        var iconSize = spinning ? 20 : 22;
+        var inset = (size - iconSize) / 2;
+        ui.container(size, size, ContainerStyle.column().rounded(10).padding(inset).background(fill), () -> {
+            if (spinning) ui.spinningIcon(icon, iconSize, ink, 1.15);
+            else ui.icon(icon, iconSize, ink);
+        });
+    }
+
+    private void confirm(Ui ui) {
+        ui.dialog(this.confirmation, this.text("confirm.title", this.pending.size()), () -> {
+            long majors = this.pending.stream().filter(item -> item.kind() == Version.UpdateKind.MAJOR).count();
+            if (majors > 0) ui.badge(this.text("confirm.major", majors), Tone.WARNING);
+            var rowHeight = 44;
+            ui.virtualList(this.confirmationScroll, Math.min(176, rowHeight * this.pending.size()), rowHeight,
+                    this.pending.size(), index -> this.pending.get(index).key(), index -> {
+                        var item = this.pending.get(index);
+                        ui.column(ui.availableWidth() - 16, 0, () -> {
+                            ui.label(item.name(), 13, true, ui.theme().text(), 21);
+                            ui.label(item.manager().command + "    " + item.current() + " → " + item.latest(),
+                                    13, false, ui.theme().muted(), 19);
+                        });
+                        if (index + 1 < this.pending.size()) ui.separator();
+                    });
+            ui.row(8, () -> {
+                ui.space(ui.availableWidth() - ui.buttonWidth(this.text("confirm.cancel"), null) - ui.buttonWidth(this.text("confirm.apply"), null) - 16);
+                if (ui.button(this.text("confirm.cancel"), ButtonVariant.SECONDARY)) this.confirmation.close();
+                if (ui.button(this.text("confirm.apply"), ButtonVariant.PRIMARY, !this.busy() && !this.pending.isEmpty())) {
+                    this.confirmation.close();
+                    this.upgrade(this.pending);
+                }
+            });
+        });
+    }
+
+    private boolean busy() {
+        return this.operation != Operation.IDLE;
+    }
+
+    private void setSelected(GlobalPackage item, boolean value) {
+        if (value) this.selected.add(item.key());
+        else this.selected.remove(item.key());
+    }
+
+    private void scan() {
+        this.operation = Operation.SCANNING;
+        this.scanError = "";
+        this.worker.submit(() -> {
+            try {
+                var environment = DesktopEnvironment.resolve(this.home, System.getenv());
+                var launcher = new CommandLauncher(this.home, environment);
+                this.packages = new PackageService(launcher);
+                var result = this.packages.scan();
+                this.events.add(() -> {
+                    this.report = new PackageService.Scan(result.items().stream()
+                            .sorted(Comparator.comparing(GlobalPackage::name)
+                                    .thenComparing(GlobalPackage::manager))
+                            .toList(), result.errors(), result.available());
+                    if (this.manager != null && !this.report.available().contains(this.manager)) {
+                        this.manager = null;
+                        this.packagesScroll.offset(0);
+                    }
+                    this.selected.clear();
+                    for (var item : this.report.items()) {
+                        if (item.upgradable() && item.kind() != Version.UpdateKind.MAJOR) this.setSelected(item, true);
+                    }
+                    this.scanned = true;
+                    this.operation = Operation.IDLE;
+                });
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Exception e) {
+                this.events.add(() -> {
+                    this.report = PackageService.Scan.EMPTY;
+                    this.manager = null;
+                    this.packagesScroll.offset(0);
+                    this.selected.clear();
+                    this.scanError = e.toString();
+                    this.operation = Operation.IDLE;
+                });
+            }
+        });
+    }
+
+    private void upgrade(List<GlobalPackage> items) {
+        this.operation = Operation.UPGRADING;
+        this.view = View.ACTIVITY;
+        this.activity.clear();
+        this.activityScroll.offset(0);
+        this.upgradeSummary = null;
+        this.worker.submit(() -> {
+            try {
+                var result = this.packages.upgrade(items, line -> this.events.add(() -> {
+                    this.activity.add(line);
+                    this.activityScroll.offset(Float.MAX_VALUE);
+                }));
+                this.events.add(() -> this.finishUpgrade(new UpgradeSummary(result.succeeded(), result.failures().size(), false)));
+            } catch (Exception e) {
+                this.events.add(() -> {
+                    this.activity.add(e.toString());
+                    this.finishUpgrade(new UpgradeSummary(0, 0, true));
+                });
+            }
+        });
+    }
+
+    private void finishUpgrade(UpgradeSummary summary) {
+        this.upgradeSummary = summary;
+        this.scan();
+    }
+
+}
