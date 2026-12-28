@@ -22,3 +22,5 @@ open build/macos/NPMUP.app
 ```
 
 运行 `./gradlew test` 执行测试。
+
+同时开发 npmup 和 niui 时，参阅[开发指南](docs/zh-CN/development.md)。

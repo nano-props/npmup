@@ -4,12 +4,6 @@ plugins {
 
 repositories {
     mavenCentral()
-    mavenLocal {
-        content {
-            includeModule("io.github.cbdyzj", "niui")
-            includeModule("io.github.cbdyzj", "niui-icons")
-        }
-    }
 }
 
 dependencies {
