@@ -20,3 +20,5 @@
 ```
 
 省略 `--include-build ../niui` 即可恢复使用已发布的依赖。[Gradle 组合构建](https://docs.gradle.org/current/userguide/composite_builds.html)
+
+niui 0.0.5 在 Maven Central 发布前，请使用上述命令从本地源码构建。

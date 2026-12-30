@@ -39,29 +39,31 @@ public final class Npmup implements App {
     private record UpgradeSummary(int succeeded, int failed, boolean interrupted) {}
     private enum Operation { IDLE, SCANNING, UPGRADING }
 
-    private record Appearance(Theme theme, int workspace, int edge, int well, int highlight,
+    private record Palette(Theme theme, int well, int highlight,
             int blue, int red, int gold, int plum) {
         ContainerStyle card(float padding, float gap) {
             return this.theme.card().padding(padding).gap(gap);
         }
     }
 
-    private static final float HEADER_HEIGHT = 60, SUMMARY_HEIGHT = 74, PANEL_GAP = 14;
-    private static final float TABLE_HEADER = 32, PACKAGE_ROW = 40;
-    private static final float SIDEBAR_WIDTH = 150, MENU_GAP = 4;
-    private static final Theme.Metrics METRICS = new Theme.Metrics(34, 32, 5, 11, 17, 8);
-    private static final Appearance LIGHT = new Appearance(new Theme(
-            0x8FB3C0D0, 0xFFFFFFFF, 0xFFE0E3E8, 0xFF151920, 0xFF555E6D,
-            0xFF1461D4, 0xFF0F56C2, 0xFF104898, 0xFFFFFFFF, 0xFF256DDE,
-            0x110E2344, 0x230E2344, 0x455C82BA, METRICS),
-            0xFFF4F5F7, 0xAFFFFFFF, 0xFFF0F2F5, 0xFFE4EEFF,
-            0xFF1455B3, 0xFF9D3542, 0xFF774B19, 0xFF7446A0);
-    private static final Appearance DARK = new Appearance(new Theme(
-            0xB7253449, 0xFF21262F, 0xFF363D49, 0xFFF4F5F7, 0xFFB4BECF,
-            0xFF2165C3, 0xFF246DD0, 0xFF184E9C, 0xFFFFFFFF, 0xFF84B4FF,
-            0x21000000, 0x34000000, 0x40558DDB, METRICS),
-            0xFF191D24, 0x983A4354, 0xFF2D343F, 0xFF253B59,
-            0xFFA5C8FF, 0xFFF2A1A9, 0xFFF1CA85, 0xFFE2BBFF);
+    private static final float HEADER_HEIGHT = 40, SUMMARY_HEIGHT = 48, PANEL_GAP = 8;
+    private static final int WINDOW_INSET = 6, WINDOW_BAR_HEIGHT = 40;
+    private static final float WORKSPACE_INSET = 14, SIDEBAR_INSET = 8;
+    private static final float TABLE_HEADER = 26, PACKAGE_ROW = 28;
+    private static final float SIDEBAR_WIDTH = 208, MENU_GAP = 2;
+    private static final Theme.Metrics METRICS = new Theme.Metrics(28, 24, 4, 6, 10, 6);
+    private static final Palette LIGHT = new Palette(new Theme(
+            0xFFE9EBEF, 0xFFFBFBFC, 0xFFD9DDE4, 0xFF24272E, 0xFF5C6370,
+            0xFF2B66D2, 0xFF275EC2, 0xFF2153AD, 0xFFFFFFFF, 0xFF2B66D2,
+            0xFFEDEFF3, 0xFFE3E7ED, 0xFFC9DCFA, METRICS),
+            0xFFF0F2F6, 0xFFDFE9FA,
+            0xFF2B66D2, 0xFFC2373A, 0xFF885700, 0xFF7446A0);
+    private static final Palette DARK = new Palette(new Theme(
+            0xFF15171C, 0xFF1B1E24, 0xFF343941, 0xFFD4D8DF, 0xFF959CA8,
+            0xFF3D6FC4, 0xFF4579CC, 0xFF305FAE, 0xFFFFFFFF, 0xFF78AEF2,
+            0xFF252932, 0xFF2B303A, 0xFF2C4468, METRICS),
+            0xFF23272E, 0xFF26364D,
+            0xFF78AEF2, 0xFFF07F7F, 0xFFE2BA6A, 0xFFD898E0);
     private static final ContainerStyle TRANSPARENT = ContainerStyle.column();
 
     private static final Settings.Language[] LANGUAGES = Settings.Language.values();
@@ -72,11 +74,12 @@ public final class Npmup implements App {
     private final Path home;
     private final Bitmap appIcon;
     // Owned by the worker. Upgrades reuse the command environment from the preceding scan.
-    private PackageService packages;
+    private PackageService packageService;
     private final Path settingsPath;
     private final SelectState languageChoice;
     private Settings settings;
     private Messages messages;
+    private PackageMenus menus;
     private String settingsError = "";
     private final ExecutorService worker;
     private final ConcurrentLinkedQueue<Runnable> events = new ConcurrentLinkedQueue<>();
@@ -88,12 +91,11 @@ public final class Npmup implements App {
     private final Set<GlobalPackage.Key> selected = new HashSet<>();
     private final List<String> activity = new ArrayList<>();
 
-    private PackageService.Scan report = PackageService.Scan.EMPTY;
+    private PackageService.Scan lastScan;
     private PackageManager manager;
     private View view = View.UPDATES;
     private Operation operation = Operation.IDLE;
-    private boolean scanned;
-    private List<GlobalPackage> pending = List.of();
+    private List<GlobalPackage> pendingUpdates = List.of();
     private UpgradeSummary upgradeSummary;
     private String scanError = "";
 
@@ -113,14 +115,15 @@ public final class Npmup implements App {
             System.err.println(e);
         }
         this.languageChoice = new SelectState(this.settings.language().ordinal());
-        this.messages = new Messages(this.settings.language());
+        this.updateMessages();
     }
 
     public static void main(String[] args) throws IOException {
         try (var worker = Executors.newSingleThreadExecutor()) {
             var home = Path.of(System.getProperty("user.home"));
             var app = new Npmup(home, worker);
-            var window = new Niui.WindowOptions("npmup", 1080, 696, 760, 520, Niui.WindowStyle.MATERIAL);
+            var trafficLights = new Niui.TrafficLights(WINDOW_INSET + 14, WINDOW_INSET + WINDOW_BAR_HEIGHT / 2);
+            var window = new Niui.WindowOptions("npmup", 1080, 696, 760, 520, Niui.WindowStyle.MATERIAL, trafficLights);
             try {
                 app.scan();
                 Niui.run(window, app);
@@ -142,82 +145,105 @@ public final class Npmup implements App {
             case LIGHT -> false;
             case DARK -> true;
         };
-        var appearance = dark ? DARK : LIGHT;
+        var palette = dark ? DARK : LIGHT;
         ui.appearance(this.settings.appearance());
-        ui.theme(appearance.theme());
-        var height = ui.height() - 20;
-        ui.space(10);
+        ui.theme(palette.theme());
+        var height = ui.height() - 2 * WINDOW_INSET;
+        var panel = ContainerStyle.column().rounded(METRICS.surfaceRadius())
+                .background(ui.theme().surface());
+        ui.space(WINDOW_INSET);
         ui.row(0, () -> {
-            ui.space(12);
-            var sidebarWidth = ui.width() < 860 ? SIDEBAR_WIDTH - 8 : SIDEBAR_WIDTH;
-            ui.column(sidebarWidth, 0, () -> this.sidebar(ui, appearance, height));
-            ui.space(12);
-            ui.container(ui.availableWidth() - 10, height,
-                    ContainerStyle.column().rounded(24).padding(22).gap(PANEL_GAP)
-                            .background(appearance.workspace()).border(appearance.edge()), () -> {
-                        var bodyHeight = height - 44;
-                        switch (this.view) {
-                            case UPDATES, INSTALLED -> this.showPackages(ui, appearance, bodyHeight);
-                            case ACTIVITY -> this.showActivity(ui, appearance, bodyHeight);
-                            case SETTINGS -> this.showSettings(ui, appearance, bodyHeight);
-                        }
-                    });
+            ui.space(WINDOW_INSET);
+            ui.container(SIDEBAR_WIDTH, height, panel.padding(SIDEBAR_INSET),
+                    () -> this.sidebar(ui, palette, height - 2 * SIDEBAR_INSET));
+            ui.space(WINDOW_INSET);
+            ui.container(ui.availableWidth() - WINDOW_INSET, height, panel, () -> {
+                this.workspaceTitle(ui);
+                var bodyHeight = height - WINDOW_BAR_HEIGHT;
+                ui.container(ui.availableWidth(), bodyHeight, TRANSPARENT.padding(WORKSPACE_INSET).gap(PANEL_GAP), () -> {
+                    switch (this.view) {
+                        case UPDATES, INSTALLED -> this.showPackages(ui, palette, bodyHeight - 2 * WORKSPACE_INSET);
+                        case ACTIVITY -> this.showActivity(ui, palette, bodyHeight - 2 * WORKSPACE_INSET);
+                        case SETTINGS -> this.showSettings(ui);
+                    }
+                });
+            });
         });
         this.confirm(ui);
         if (this.busy()) ui.requestFrameAfter(125);
     }
 
-    private void sidebar(Ui ui, Appearance appearance, float height) {
-        var top = 46f;
-        var brandHeight = 50f;
-        var gap = 12f;
-        ui.space(top);
-        ui.container(ui.availableWidth(), brandHeight, TRANSPARENT, () -> ui.row(8, () -> {
-            ui.image(this.appIcon, 40, 40);
-            ui.column(ui.availableWidth(), 0, () -> {
-                ui.space(2);
-                ui.label("npmup", 21, true, ui.theme().text(), 22);
-                ui.label(this.text("app.caption"), 11, false, ui.theme().muted(), 14);
-            });
+    private void workspaceTitle(Ui ui) {
+        ui.container(ui.availableWidth(), WINDOW_BAR_HEIGHT, TRANSPARENT, () -> ui.row(0, () -> {
+            ui.space(WORKSPACE_INSET);
+            var title = switch (this.view) {
+                case UPDATES, INSTALLED -> this.manager == null ? this.text("packages.title")
+                        : this.text("packages.manager", this.manager.command);
+                case ACTIVITY -> this.text("nav.activity");
+                case SETTINGS -> this.text("nav.settings");
+            };
+            if (this.view.packages() && this.lastScan != null) {
+                var count = this.report().items().stream()
+                        .filter(item -> this.manager == null || this.manager == item.manager()).count();
+                var label = this.text("packages.installedCount", count);
+                var countWidth = ui.buttonWidth(label, null);
+                ui.column(ui.availableWidth() - countWidth, 0,
+                        () -> ui.label(title, 13, true, ui.theme().text(), WINDOW_BAR_HEIGHT));
+                ui.label(label, 12, false, ui.theme().muted(), WINDOW_BAR_HEIGHT);
+            } else {
+                ui.label(title, 13, true, ui.theme().text(), WINDOW_BAR_HEIGHT);
+            }
         }));
-        ui.space(gap);
-        var available = this.report.available();
+    }
+
+    private void sidebar(Ui ui, Palette palette, float height) {
+        var top = WINDOW_BAR_HEIGHT - SIDEBAR_INSET;
+        var brandHeight = 28f;
+        var brandGap = 4f;
+        ui.space(top);
+        ui.row(6, () -> {
+            ui.space(4);
+            ui.column(20, 0, () -> {
+                ui.space(4);
+                ui.image(this.appIcon, 20, 20);
+            });
+            ui.label("npmup", 13, false, ui.theme().text(), brandHeight);
+        });
+        ui.space(brandGap);
+        var available = this.report().available();
         ui.column(ui.availableWidth(), MENU_GAP, () -> {
-            ui.key("all", () -> this.managerItem(ui, null, appearance.blue(), this.text("nav.all")));
+            ui.key("all", () -> this.managerItem(ui, null, palette.blue(), this.text("nav.all")));
             for (var source : available) {
                 ui.key(source, () -> this.managerItem(ui, source, switch (source) {
-                    case NPM -> appearance.red();
-                    case PNPM -> appearance.gold();
-                    case BUN -> appearance.plum();
+                    case NPM -> palette.red();
+                    case PNPM -> palette.gold();
+                    case BUN -> palette.plum();
                 }, source.command));
             }
         });
-
-        var navigationHeight = (available.size() + 1) * ui.theme().metrics().rowHeight() + available.size() * MENU_GAP;
-        ui.space(Math.max(8, height - top - brandHeight - gap - navigationHeight - 2 * ui.theme().metrics().rowHeight() - MENU_GAP - 21));
+        var navigationHeight = (available.size() + 1) * METRICS.rowHeight() + available.size() * MENU_GAP;
+        var dividerGap = 8f;
+        var footerHeight = 1 + dividerGap + 2 * METRICS.rowHeight() + MENU_GAP;
+        ui.space(Math.max(dividerGap, height - top - brandHeight - brandGap - navigationHeight - footerHeight));
         ui.separator();
-        ui.space(8);
-        var errors = this.report.errors().size() + (this.scanError.isEmpty() ? 0 : 1);
-        ui.key(View.ACTIVITY, () -> {
-            if (ui.navItem(this.text("nav.activity"), Icons.LIST, appearance.blue(),
-                    errors == 0 ? "" : Integer.toString(errors), this.view == View.ACTIVITY)) {
-                this.view = View.ACTIVITY;
-                ui.requestFrameAfter(1);
-            }
-        });
+        ui.space(dividerGap);
+        var errors = this.report().errors().size() + (this.scanError.isEmpty() ? 0 : 1);
+        this.sidebarLink(ui, View.ACTIVITY, this.text("nav.activity"), Icons.LIST, errors == 0 ? "" : Integer.toString(errors));
         ui.space(MENU_GAP);
-        ui.key(View.SETTINGS, () -> {
-            if (ui.navItem(this.text("nav.settings"), Icons.SETTINGS, appearance.blue(), "", this.view == View.SETTINGS)) {
-                this.view = View.SETTINGS;
+        this.sidebarLink(ui, View.SETTINGS, this.text("nav.settings"), Icons.SETTINGS, "");
+    }
+
+    private void sidebarLink(Ui ui, View target, String label, Icon icon, String detail) {
+        ui.key(target, () -> {
+            if (ui.navItem(label, icon, ui.theme().muted(), detail, this.view == target)) {
+                this.view = target;
                 ui.requestFrameAfter(1);
             }
         });
     }
 
-    private void showSettings(Ui ui, Appearance appearance, float height) {
-        ui.container(ui.availableWidth(), HEADER_HEIGHT, TRANSPARENT,
-                () -> ui.label(this.text("nav.settings"), 28, true, ui.theme().text(), 34));
-        ui.container(ui.availableWidth(), height - HEADER_HEIGHT - PANEL_GAP, appearance.card(18, 12), () -> {
+    private void showSettings(Ui ui) {
+        ui.column(Math.min(360, ui.availableWidth()), 8, () -> {
             ui.caption(this.text("settings.appearance"));
             var current = this.settings.appearance().ordinal();
             var next = ui.segmented(current, this.text("settings.system"),
@@ -234,8 +260,9 @@ public final class Npmup implements App {
     }
 
     private void changeSettings(Ui ui, Settings next) {
+        var languageChanged = next.language() != this.settings.language();
         this.settings = next;
-        this.messages = new Messages(next.language());
+        if (languageChanged) this.updateMessages();
         try {
             next.save(this.settingsPath);
             this.settingsError = "";
@@ -246,11 +273,16 @@ public final class Npmup implements App {
         ui.requestFrameAfter(1);
     }
 
+    private void updateMessages() {
+        this.messages = new Messages(this.settings.language());
+        this.menus = new PackageMenus(this.messages);
+    }
+
     private void managerItem(Ui ui, PackageManager source, int color, String label) {
-        var updates = this.report.items().stream()
+        var updates = this.report().items().stream()
                 .filter(item -> source == null || source == item.manager())
                 .filter(GlobalPackage::upgradable).count();
-        if (ui.navItem(label, Icons.PACKAGE, color, Long.toString(updates),
+        if (ui.navItem(label, Icons.PACKAGE, color, updates == 0 ? "" : Long.toString(updates),
                 this.view.packages() && this.manager == source)) {
             this.manager = source;
             if (!this.view.packages()) this.view = View.UPDATES;
@@ -259,40 +291,42 @@ public final class Npmup implements App {
         }
     }
 
-    private void showPackages(Ui ui, Appearance appearance, float height) {
-        var packages = this.report.items().stream()
+    private void showPackages(Ui ui, Palette palette, float height) {
+        var packages = this.report().items().stream()
                 .filter(item -> this.manager == null || this.manager == item.manager()).toList();
-        var compact = ui.availableWidth() < 620;
-        var headerHeight = compact ? 98 : HEADER_HEIGHT;
+        var headerHeight = METRICS.controlHeight();
         var scanLabel = this.text("packages.scan");
         var scanWidth = ui.buttonWidth(scanLabel, Icons.REFRESH);
-        ui.container(ui.availableWidth(), headerHeight, TRANSPARENT, () -> {
-            if (compact) {
-                this.packageTitle(ui, packages.size());
-                ui.space(10);
-                this.packageToolbar(ui, scanLabel, scanWidth);
-            } else {
-                var searchWidth = Math.clamp(ui.availableWidth() * 0.24f, 154, 220);
-                var toolbarWidth = searchWidth + 8 + scanWidth;
-                ui.row(12, () -> {
-                    ui.column(ui.availableWidth() - toolbarWidth - 12, 0,
-                            () -> this.packageTitle(ui, packages.size()));
-                    ui.column(toolbarWidth, 0, () -> {
-                        ui.space((HEADER_HEIGHT - ui.theme().metrics().controlHeight()) / 2);
-                        this.packageToolbar(ui, scanLabel, scanWidth);
-                    });
-                });
-            }
+        var updates = this.text("tab.updates");
+        var installed = this.text("tab.installed");
+        var tabsWidth = 2 * Math.max(ui.buttonWidth(updates, null), ui.buttonWidth(installed, null));
+        var searchWidth = Math.clamp(ui.availableWidth() * 0.24f, 120, 220);
+        var toolbarWidth = Math.min(searchWidth + 8 + scanWidth, ui.availableWidth() - tabsWidth - 12);
+        ui.row(0, () -> {
+            ui.column(tabsWidth, 0, () -> {
+                var tab = this.view == View.INSTALLED ? 1 : 0;
+                var next = ui.tabs(tab, updates, installed);
+                if (next != tab) {
+                    this.view = next == 1 ? View.INSTALLED : View.UPDATES;
+                    this.packagesScroll.offset(0);
+                    ui.requestFrameAfter(1);
+                }
+            });
+            ui.space(ui.availableWidth() - toolbarWidth);
+            ui.column(toolbarWidth, 0, () -> this.packageToolbar(ui, scanLabel, scanWidth));
         });
 
-        this.showStatus(ui, appearance, packages);
-        this.packageList(ui, appearance, this.visiblePackages(packages), height - headerHeight - SUMMARY_HEIGHT - 2 * PANEL_GAP);
-    }
-
-    private void packageTitle(Ui ui, int count) {
-        ui.label(this.manager == null ? this.text("packages.title")
-                : this.text("packages.manager", this.manager.command), 28, true, ui.theme().text(), 34);
-        if (this.scanned) ui.label(this.text("packages.installedCount", count), 13, false, ui.theme().muted(), 18);
+        var rows = this.visiblePackages(packages);
+        var settledEmptyUpdates = rows.isEmpty() && this.view == View.UPDATES && this.search.text().isBlank()
+                && this.lastScan != null && !this.busy() && !this.report().available().isEmpty()
+                && this.scanError.isEmpty() && this.report().errors().isEmpty();
+        var listHeight = height - headerHeight - PANEL_GAP;
+        if (!settledEmptyUpdates) {
+            this.showStatus(ui, palette, packages, false);
+            listHeight -= SUMMARY_HEIGHT + PANEL_GAP;
+        }
+        this.packageList(ui, palette, rows, settledEmptyUpdates ? () -> this.showStatus(ui, palette, packages, true)
+                : () -> this.emptyList(ui), listHeight);
     }
 
     private void packageToolbar(Ui ui, String scanLabel, float scanWidth) {
@@ -302,11 +336,11 @@ public final class Npmup implements App {
                     this.packagesScroll.offset(0);
                 }
             });
-            if (ui.button(scanLabel, ButtonVariant.SECONDARY, Icons.REFRESH, !this.busy())) this.scan();
+            if (ui.button(scanLabel, ButtonVariant.GHOST, Icons.REFRESH, !this.busy())) this.scan();
         });
     }
 
-    private void showStatus(Ui ui, Appearance appearance, List<GlobalPackage> packages) {
+    private void showStatus(Ui ui, Palette palette, List<GlobalPackage> packages, boolean empty) {
         var updates = packages.stream().filter(GlobalPackage::upgradable).toList();
         var major = updates.stream().filter(item -> item.kind() == Version.UpdateKind.MAJOR).count();
         var minor = updates.stream().filter(item -> item.kind() == Version.UpdateKind.MINOR).count();
@@ -328,11 +362,11 @@ public final class Npmup implements App {
             title = this.text("summary.upgrading");
             subtitle = this.activity.isEmpty() ? this.text("summary.verifying") : this.activity.getLast();
             symbol = Icons.ARROW_UP;
-        } else if (!this.scanError.isEmpty() || !this.report.errors().isEmpty()) {
+        } else if (!this.scanError.isEmpty() || !this.report().errors().isEmpty()) {
             title = updates.isEmpty() ? this.text("summary.scanIssue") : title;
             subtitle = this.text("summary.seeActivity");
             symbol = Icons.WARNING;
-        } else if (this.scanned && this.report.available().isEmpty()) {
+        } else if (this.lastScan != null && this.report().available().isEmpty()) {
             title = this.text("summary.noManagers");
             subtitle = this.text("summary.addToPath");
             symbol = Icons.WARNING;
@@ -341,73 +375,81 @@ public final class Npmup implements App {
         var statusTitle = title;
         var statusDetail = subtitle;
         var statusMark = symbol;
-        ui.container(ui.availableWidth(), SUMMARY_HEIGHT, appearance.card(16, 0), () -> ui.row(12, () -> {
-            mark(ui, 42, statusMark, appearance.highlight(), appearance.blue(), this.operation == Operation.SCANNING);
+        var style = empty ? TRANSPARENT.padding(8) : TRANSPARENT.padding(8).rounded(6).background(palette.well());
+        ui.container(ui.availableWidth(), SUMMARY_HEIGHT, style, () -> ui.row(8, () -> {
+            if (empty) ui.column(24, 0, () -> {
+                ui.space(7);
+                ui.icon(statusMark, 18, ui.theme().muted());
+            });
+            else mark(ui, 32, statusMark, palette.highlight(), palette.blue(), this.operation == Operation.SCANNING);
             ui.column(ui.availableWidth(), 0, () -> {
-                ui.label(statusTitle, 17, true, ui.theme().text(), 23);
-                ui.label(statusDetail, 13, false, ui.theme().muted(), 19);
+                ui.label(statusTitle, 13, !empty, empty ? ui.theme().muted() : ui.theme().text(), 17);
+                ui.label(statusDetail, 12, false, ui.theme().muted(), 15);
             });
         }));
     }
 
-    private void packageList(Ui ui, Appearance appearance, List<GlobalPackage> rows, float maxHeight) {
-        var tab = this.view == View.INSTALLED ? 1 : 0;
+    private void packageList(Ui ui, Palette palette, List<GlobalPackage> rows, Runnable empty, float maxHeight) {
         var candidates = rows.stream().filter(GlobalPackage::upgradable).toList();
         var allSelected = !candidates.isEmpty()
                 && candidates.stream().allMatch(item -> this.selected.contains(item.key()));
         var showFooter = !candidates.isEmpty() || !this.selected.isEmpty();
-        var padding = 16f;
-        var tabsHeight = ui.theme().metrics().controlHeight() + ui.theme().metrics().spacing() * 0.75f;
-        var footerHeight = showFooter ? ui.theme().metrics().controlHeight() + 14 : 0;
-        var tableHeight = rows.isEmpty() ? 54 : TABLE_HEADER + rows.size() * PACKAGE_ROW;
-        var available = maxHeight - 2 * padding - tabsHeight - 10 - footerHeight;
+        var menuHeight = showFooter && !this.busy() ? METRICS.controlHeight() + PANEL_GAP : 0;
+        var footerHeight = showFooter ? ui.theme().metrics().controlHeight() + 8 : 0;
+        var available = maxHeight - menuHeight - footerHeight;
+        var tableHeight = rows.isEmpty() ? Math.max(SUMMARY_HEIGHT, available * 0.48f)
+                : TABLE_HEADER + rows.size() * PACKAGE_ROW;
         // Show whole rows when the viewport is at rest. Wheel and trackpad scrolling remain continuous.
         if (!rows.isEmpty() && available >= TABLE_HEADER + PACKAGE_ROW) {
             available = TABLE_HEADER + (float) Math.floor((available - TABLE_HEADER) / PACKAGE_ROW) * PACKAGE_ROW;
         }
         var contents = Math.min(tableHeight, available);
-        var height = contents + 2 * padding + tabsHeight + 10 + footerHeight;
+        var height = contents + menuHeight + footerHeight;
 
-        ui.container(ui.availableWidth(), height, appearance.card(padding, 0), () -> {
-            ui.row(0, () -> {
-                ui.column(228, 0, () -> {
-                    var next = ui.segmented(tab, this.text("tab.updates"), this.text("tab.installed"));
-                    if (next != tab) {
-                        this.view = next == 1 ? View.INSTALLED : View.UPDATES;
-                        this.packagesScroll.offset(0);
-                        ui.requestFrameAfter(1);
-                    }
+        ui.container(ui.availableWidth(), height, TRANSPARENT, () -> {
+            if (menuHeight > 0) {
+                ui.row(0, () -> this.selectionMenu(ui, candidates, allSelected));
+                ui.space(PANEL_GAP);
+            }
+            if (rows.isEmpty()) {
+                var width = Math.min(ui.availableWidth(), 260);
+                ui.space(Math.max(0, (contents - SUMMARY_HEIGHT) / 2));
+                ui.row(0, () -> {
+                    ui.space((ui.availableWidth() - width) / 2);
+                    ui.column(width, 0, empty);
                 });
-                if (!candidates.isEmpty()) {
-                    var label = allSelected ? this.text("selection.clear") : this.text("selection.select");
-                    ui.space(ui.availableWidth() - ui.buttonWidth(label, null));
-                    ui.column(ui.availableWidth(), 0, () -> {
-                        ui.space((tabsHeight - ui.theme().metrics().controlHeight()) / 2);
-                        if (ui.button(label, ButtonVariant.GHOST, !this.busy())) {
-                            for (var item : candidates) this.setSelected(item, !allSelected);
-                            ui.requestFrameAfter(1);
-                        }
-                    });
-                }
-            });
-            ui.space(10);
-            if (rows.isEmpty()) this.emptyList(ui, contents);
-            else this.packageTable(ui, appearance, rows, !candidates.isEmpty(), contents);
+                ui.space(Math.max(0, (contents - SUMMARY_HEIGHT) / 2));
+            } else this.packageTable(ui, palette, rows, !candidates.isEmpty(), contents);
             if (showFooter) this.selectionFooter(ui);
         });
     }
 
-    private void emptyList(Ui ui, float height) {
+    private void selectionMenu(Ui ui, List<GlobalPackage> candidates, boolean allSelected) {
+        var label = this.text("menu.actions");
+        var width = ui.buttonWidth(label, Icons.CHEVRON_DOWN) + 12;
+        var menu = this.menus.selection(candidates.size(), this.selected.size(), allSelected);
+        ui.space(Math.max(0, ui.availableWidth() - width));
+        ui.column(width, 0, () -> {
+            switch (menu.action(ui.menu("selection", label, menu.labels()))) {
+                case SELECT_VISIBLE -> candidates.forEach(item -> this.setSelected(item, true));
+                case CLEAR_VISIBLE -> candidates.forEach(item -> this.setSelected(item, false));
+                case CLEAR_ALL -> this.selected.clear();
+                case null -> {}
+                default -> throw new IllegalStateException("Unexpected selection command");
+            }
+        });
+    }
+
+    private void emptyList(Ui ui) {
         var message = this.operation == Operation.SCANNING ? this.text("empty.scanning")
                 : !this.search.text().isBlank() ? this.text("empty.search")
                 : this.view == View.INSTALLED ? this.text("empty.installed")
                 : this.text("empty.updates");
-        ui.container(ui.availableWidth(), height, ContainerStyle.column().padding(10),
-                () -> ui.label(message, 13, false, ui.theme().muted(), height - 20));
+        ui.label(message, 13, false, ui.theme().muted(), SUMMARY_HEIGHT);
     }
 
     private void selectionFooter(Ui ui) {
-        ui.space(14);
+        ui.space(8);
         ui.row(0, () -> {
             var buttonWidth = ui.buttonWidth(this.text("selection.upgrade"), Icons.ARROW_UP);
             ui.column(ui.availableWidth() - buttonWidth, 0,
@@ -415,18 +457,17 @@ public final class Npmup implements App {
                             ui.theme().muted(), ui.theme().metrics().controlHeight()));
             if (ui.button(this.text("selection.upgrade"), ButtonVariant.PRIMARY, Icons.ARROW_UP,
                     !this.busy() && !this.selected.isEmpty())) {
-                this.pending = this.report.items().stream().filter(item -> this.selected.contains(item.key())).toList();
-                this.confirmationScroll.offset(0);
-                this.confirmation.open();
+                this.confirmUpdates(this.report().items().stream()
+                        .filter(item -> this.selected.contains(item.key())).toList());
             }
         });
     }
 
-    private void packageTable(Ui ui, Appearance appearance, List<GlobalPackage> rows,
+    private void packageTable(Ui ui, Palette palette, List<GlobalPackage> rows,
             boolean showUpdates, float height) {
         var widths = PackageColumns.fit(ui.availableWidth(), showUpdates);
         var muted = ui.theme().muted();
-        ui.container(ui.availableWidth(), TABLE_HEADER, ContainerStyle.column().rounded(8).background(appearance.well()),
+        ui.container(ui.availableWidth(), TABLE_HEADER, ContainerStyle.column().rounded(8).background(palette.well()),
                 () -> widths.show(ui, () -> widths.alignName(ui,
                         () -> ui.label(this.text("column.package"), 12, true, muted, TABLE_HEADER)),
                         () -> ui.label(this.text("column.source"), 12, true, muted, TABLE_HEADER),
@@ -451,23 +492,32 @@ public final class Npmup implements App {
     private void packageRow(Ui ui, GlobalPackage item, PackageColumns widths) {
         var theme = ui.theme();
         float height = PACKAGE_ROW - 1;
-        widths.show(ui, () -> {
-            if (item.upgradable() && !this.busy()) {
-                var checked = this.selected.contains(item.key());
-                var next = ui.checkbox(item.name(), checked, height);
-                if (next != checked) {
-                    this.setSelected(item, next);
-                    ui.requestFrameAfter(1);
-                }
-            } else {
-                widths.alignName(ui, () -> ui.label(item.name(), 13, false, theme.text(), height));
-            }
-        }, () -> ui.label(item.manager().command, 13, false, theme.muted(), height),
-                () -> ui.label(item.current() == null ? this.text("status.unknown") : item.current(),
-                        13, false, theme.text(), height),
-                () -> ui.label(item.upgradable() ? item.latest() : "—", 13, item.upgradable(),
-                        item.upgradable() ? theme.text() : theme.muted(), height),
-                () -> this.packageStatus(ui, item, height));
+        var canUpdate = item.upgradable() && !this.busy();
+        var menu = this.menus.packageRow(canUpdate);
+        var action = ui.contextMenu(item.key(), height, menu.labels(),
+                () -> widths.show(ui, () -> {
+                    if (canUpdate) {
+                        var checked = this.selected.contains(item.key());
+                        var next = ui.checkbox(item.name(), checked, height);
+                        if (next != checked) {
+                            this.setSelected(item, next);
+                            ui.requestFrameAfter(1);
+                        }
+                    } else {
+                        widths.alignName(ui, () -> ui.label(item.name(), 13, false, theme.text(), height));
+                    }
+                }, () -> ui.label(item.manager().command, 13, false, theme.muted(), height),
+                        () -> ui.label(item.current() == null ? this.text("status.unknown") : item.current(),
+                                13, false, theme.text(), height),
+                        () -> ui.label(item.upgradable() ? item.latest() : "—", 13, item.upgradable(),
+                                item.upgradable() ? theme.text() : theme.muted(), height),
+                        () -> this.packageStatus(ui, item, height)));
+        switch (menu.action(action)) {
+            case COPY_NAME -> ui.copyText(item.name());
+            case UPDATE_PACKAGE -> this.confirmUpdates(List.of(item));
+            case null -> {}
+            default -> throw new IllegalStateException("Unexpected package command");
+        }
     }
 
     private void packageStatus(Ui ui, GlobalPackage item, float height) {
@@ -483,7 +533,7 @@ public final class Npmup implements App {
         }
 
         String label = item.skip() == null
-                ? item.current().equals(item.latest()) ? this.text("status.current") : this.text("status.noStable")
+                ? item.atLatestStableVersion() ? this.text("status.current") : this.text("status.noStable")
                 : switch (item.skip()) {
                     case PACKAGE_MANAGER -> this.text("status.manager");
                     case PRERELEASE -> this.text("status.prerelease");
@@ -495,7 +545,7 @@ public final class Npmup implements App {
 
     /// One grid for both headings and rows. The last column leaves room for the overlay thumb.
     private record PackageColumns(float name, float source, float version, float status, boolean targets) {
-        private static final float INSET = 12;
+        private static final float INSET = 8;
         private static final float TRAILING = 16;
 
         static PackageColumns fit(float width, boolean targets) {
@@ -529,24 +579,23 @@ public final class Npmup implements App {
         }
     }
 
-    private void showActivity(Ui ui, Appearance appearance, float height) {
+    private void showActivity(Ui ui, Palette palette, float height) {
         var lines = new ArrayList<String>();
         if (!this.scanError.isEmpty()) lines.add(this.scanError);
-        lines.addAll(this.report.errors());
+        lines.addAll(this.report().errors());
         lines.addAll(this.activity);
 
         var copyWidth = ui.buttonWidth(this.text("activity.copy"), Icons.COPY);
         var copySpace = lines.isEmpty() ? 0 : copyWidth + 10;
         ui.container(ui.availableWidth(), HEADER_HEIGHT, TRANSPARENT, () -> ui.row(0, () -> {
             ui.column(ui.availableWidth() - copySpace, 0, () -> {
-                ui.label(this.text("nav.activity"), 28, true, ui.theme().text(), 34);
                 if (this.upgradeSummary != null) {
                     var summary = this.upgradeSummary;
                     var label = summary.interrupted ? this.text("activity.interrupted")
                             : this.text("activity.result", summary.succeeded, summary.failed);
-                    ui.label(label, 13, false, ui.theme().muted(), 18);
+                    ui.label(label, 13, false, ui.theme().muted(), HEADER_HEIGHT);
                 } else if (this.operation == Operation.UPGRADING) {
-                    ui.label(this.text("summary.upgrading"), 13, false, ui.theme().muted(), 18);
+                    ui.label(this.text("summary.upgrading"), 13, false, ui.theme().muted(), HEADER_HEIGHT);
                 }
             });
             if (!lines.isEmpty()) {
@@ -557,19 +606,19 @@ public final class Npmup implements App {
                 });
             }
         }));
-        var logHeight = lines.isEmpty() ? 92 : height - HEADER_HEIGHT - PANEL_GAP;
-        ui.container(ui.availableWidth(), logHeight, appearance.card(19, 8), () -> {
+        var logHeight = lines.isEmpty() ? 64 : height - HEADER_HEIGHT - PANEL_GAP;
+        ui.container(ui.availableWidth(), logHeight, palette.card(12, 6), () -> {
             if (lines.isEmpty()) {
                 ui.row(12, () -> {
-                    mark(ui, 42, Icons.LIST, appearance.highlight(), appearance.blue());
+                    mark(ui, 32, Icons.LIST, palette.highlight(), palette.blue());
                     ui.column(ui.availableWidth(), 0, () -> {
-                        ui.label(this.text("activity.empty"), 17, true, ui.theme().text(), 23);
+                        ui.label(this.text("activity.empty"), 13, true, ui.theme().text(), 18);
                         ui.label(this.text("activity.detail"), 13, false, ui.theme().muted(), 19);
                     });
                 });
                 return;
             }
-            ui.scroll(this.activityScroll, logHeight - 38, new ScrollOptions(ScrollOptions.Scrollbar.HOVER, true), () -> {
+            ui.scroll(this.activityScroll, logHeight - 24, new ScrollOptions(ScrollOptions.Scrollbar.HOVER, true), () -> {
                 for (var line : lines) {
                     ui.paragraph(line, 13, ui.theme().text());
                 }
@@ -582,38 +631,53 @@ public final class Npmup implements App {
     }
 
     private static void mark(Ui ui, float size, Icon icon, int fill, int ink, boolean spinning) {
-        var iconSize = spinning ? 20 : 22;
+        var iconSize = 16;
         var inset = (size - iconSize) / 2;
-        ui.container(size, size, ContainerStyle.column().rounded(10).padding(inset).background(fill), () -> {
+        ui.container(size, size, ContainerStyle.column().rounded(6).padding(inset).background(fill), () -> {
             if (spinning) ui.spinningIcon(icon, iconSize, ink, 1.15);
             else ui.icon(icon, iconSize, ink);
         });
     }
 
+    private void confirmUpdates(List<GlobalPackage> items) {
+        this.pendingUpdates = items;
+        this.confirmationScroll.offset(0);
+        this.confirmation.open();
+    }
+
     private void confirm(Ui ui) {
-        ui.dialog(this.confirmation, this.text("confirm.title", this.pending.size()), () -> {
-            long majors = this.pending.stream().filter(item -> item.kind() == Version.UpdateKind.MAJOR).count();
+        if (!this.confirmation.isOpen()) {
+            this.pendingUpdates = List.of();
+            return;
+        }
+        var items = this.pendingUpdates;
+        ui.dialog(this.confirmation, this.text("confirm.title", items.size()), () -> {
+            long majors = items.stream().filter(item -> item.kind() == Version.UpdateKind.MAJOR).count();
             if (majors > 0) ui.badge(this.text("confirm.major", majors), Tone.WARNING);
             var rowHeight = 44;
-            ui.virtualList(this.confirmationScroll, Math.min(176, rowHeight * this.pending.size()), rowHeight,
-                    this.pending.size(), index -> this.pending.get(index).key(), index -> {
-                        var item = this.pending.get(index);
+            ui.virtualList(this.confirmationScroll, Math.min(176, rowHeight * items.size()), rowHeight,
+                    items.size(), index -> items.get(index).key(), index -> {
+                        var item = items.get(index);
                         ui.column(ui.availableWidth() - 16, 0, () -> {
                             ui.label(item.name(), 13, true, ui.theme().text(), 21);
                             ui.label(item.manager().command + "    " + item.current() + " → " + item.latest(),
                                     13, false, ui.theme().muted(), 19);
                         });
-                        if (index + 1 < this.pending.size()) ui.separator();
+                        if (index + 1 < items.size()) ui.separator();
                     });
             ui.row(8, () -> {
                 ui.space(ui.availableWidth() - ui.buttonWidth(this.text("confirm.cancel"), null) - ui.buttonWidth(this.text("confirm.apply"), null) - 16);
                 if (ui.button(this.text("confirm.cancel"), ButtonVariant.SECONDARY)) this.confirmation.close();
-                if (ui.button(this.text("confirm.apply"), ButtonVariant.PRIMARY, !this.busy() && !this.pending.isEmpty())) {
+                if (ui.button(this.text("confirm.apply"), ButtonVariant.PRIMARY, !this.busy() && !items.isEmpty())) {
                     this.confirmation.close();
-                    this.upgrade(this.pending);
+                    this.upgrade(items);
                 }
             });
         });
+    }
+
+    private PackageService.Scan report() {
+        return this.lastScan == null ? PackageService.Scan.EMPTY : this.lastScan;
     }
 
     private boolean busy() {
@@ -631,38 +695,40 @@ public final class Npmup implements App {
         this.worker.submit(() -> {
             try {
                 var environment = DesktopEnvironment.resolve(this.home, System.getenv());
-                var launcher = new CommandLauncher(this.home, environment);
-                this.packages = new PackageService(launcher);
-                var result = this.packages.scan();
-                this.events.add(() -> {
-                    this.report = new PackageService.Scan(result.items().stream()
-                            .sorted(Comparator.comparing(GlobalPackage::name)
-                                    .thenComparing(GlobalPackage::manager))
-                            .toList(), result.errors(), result.available());
-                    if (this.manager != null && !this.report.available().contains(this.manager)) {
-                        this.manager = null;
-                        this.packagesScroll.offset(0);
-                    }
-                    this.selected.clear();
-                    for (var item : this.report.items()) {
-                        if (item.upgradable() && item.kind() != Version.UpdateKind.MAJOR) this.setSelected(item, true);
-                    }
-                    this.scanned = true;
-                    this.operation = Operation.IDLE;
-                });
+                this.packageService = new PackageService(new CommandLauncher(this.home, environment));
+                var result = this.packageService.scan();
+                var items = result.items().stream().sorted(Comparator.comparing(GlobalPackage::name)
+                        .thenComparing(GlobalPackage::manager)).toList();
+                this.events.add(() -> this.applyScan(new PackageService.Scan(items, result.errors(), result.available())));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+                this.events.add(() -> this.scanFailed(e));
             } catch (Exception e) {
-                this.events.add(() -> {
-                    this.report = PackageService.Scan.EMPTY;
-                    this.manager = null;
-                    this.packagesScroll.offset(0);
-                    this.selected.clear();
-                    this.scanError = e.toString();
-                    this.operation = Operation.IDLE;
-                });
+                this.events.add(() -> this.scanFailed(e));
             }
         });
+    }
+
+    private void applyScan(PackageService.Scan result) {
+        this.lastScan = result;
+        if (this.manager != null && !result.available().contains(this.manager)) {
+            this.manager = null;
+            this.packagesScroll.offset(0);
+        }
+        this.selected.clear();
+        for (var item : result.items()) {
+            if (item.upgradable() && item.kind() != Version.UpdateKind.MAJOR) this.setSelected(item, true);
+        }
+        this.operation = Operation.IDLE;
+    }
+
+    private void scanFailed(Exception failure) {
+        this.lastScan = null;
+        this.manager = null;
+        this.packagesScroll.offset(0);
+        this.selected.clear();
+        this.scanError = failure.toString();
+        this.operation = Operation.IDLE;
     }
 
     private void upgrade(List<GlobalPackage> items) {
@@ -673,12 +739,13 @@ public final class Npmup implements App {
         this.upgradeSummary = null;
         this.worker.submit(() -> {
             try {
-                var result = this.packages.upgrade(items, line -> this.events.add(() -> {
+                var result = this.packageService.upgrade(items, line -> this.events.add(() -> {
                     this.activity.add(line);
                     this.activityScroll.offset(Float.MAX_VALUE);
                 }));
                 this.events.add(() -> this.finishUpgrade(new UpgradeSummary(result.succeeded(), result.failures().size(), false)));
             } catch (Exception e) {
+                if (e instanceof InterruptedException) Thread.currentThread().interrupt();
                 this.events.add(() -> {
                     this.activity.add(e.toString());
                     this.finishUpgrade(new UpgradeSummary(0, 0, true));

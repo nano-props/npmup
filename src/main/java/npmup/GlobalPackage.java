@@ -35,6 +35,13 @@ record GlobalPackage(PackageManager manager, String name, String current, String
         return this.kind != null && this.latest != null && this.skip == null && this.error == null;
     }
 
+    boolean atLatestStableVersion() {
+        if (this.current == null || this.latest == null || this.skip != null || this.error != null) return false;
+        if (this.current.equals(this.latest)) return true;
+        var installed = Version.parse(this.current);
+        return installed != null && !installed.prerelease() && installed.equals(Version.parse(this.latest));
+    }
+
     GlobalPackage checked(String latest, Version.UpdateKind kind) {
         return new GlobalPackage(this.manager, this.name, this.current, latest, kind, this.skip, null);
     }

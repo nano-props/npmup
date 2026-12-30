@@ -20,3 +20,5 @@ Use the same option to run the tests or package the native app. Packaging requir
 ```
 
 Omit `--include-build ../niui` to use the published dependencies again. [Gradle composite builds](https://docs.gradle.org/current/userguide/composite_builds.html)
+
+Use the local niui checkout until version 0.0.5 is available on Maven Central.
