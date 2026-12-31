@@ -14,10 +14,12 @@ import niui.Ui;
 import org.junit.jupiter.api.Test;
 
 final class InstalledPackagesTest {
+    private static final Path HOME = Path.of("/Users/example");
+
     @Test
     void descriptionWrapsAndTheWholeRowRemainsInteractive() {
         var messages = new Messages(Settings.Language.ENGLISH);
-        var view = new InstalledPackages(messages, new PackageMenus(messages), (_, _) -> {}, _ -> {});
+        var view = new InstalledPackages(messages, new PackageMenus(messages), new PathDisplay(HOME), (_, _) -> {}, _ -> {});
         var first = GlobalPackage.installed(PackageManager.NPM, "first", "1.0.0", false);
         var second = GlobalPackage.installed(PackageManager.BUN, "second", "1.0.0", false)
                 .withDetails(new GlobalPackage.Details(Path.of("/bun/node_modules/second"),
@@ -66,9 +68,9 @@ final class InstalledPackagesTest {
     void removalConfirmationUsesTheInspectedManagerAndRequiresConfirmation() {
         var removed = new ArrayList<GlobalPackage>();
         var messages = new Messages(Settings.Language.ENGLISH);
-        var view = new InstalledPackages(messages, new PackageMenus(messages), (_, _) -> {}, removed::add);
+        var view = new InstalledPackages(messages, new PackageMenus(messages), new PathDisplay(HOME), (_, _) -> {}, removed::add);
         var npm = GlobalPackage.installed(PackageManager.NPM, "tool", "1.0.0", false)
-                .withDetails(new GlobalPackage.Details(Path.of("/npm/node_modules/tool"), null, null, null, List.of()));
+                .withDetails(new GlobalPackage.Details(HOME.resolve("npm/tool"), null, null, null, List.of()));
         var bun = GlobalPackage.installed(PackageManager.BUN, "tool", "2.0.0", false)
                 .withDetails(new GlobalPackage.Details(Path.of("/bun/node_modules/tool"), null, null, null, List.of()));
         var items = List.of(npm, bun);
@@ -82,9 +84,11 @@ final class InstalledPackagesTest {
         };
 
         assertTrue(ui.build(app, new Input(), 520, 480));
+        command(ui, "~/npm/tool");
         command(ui, "npm uninstall -g tool");
         click(ui, app, 30, 65);
         command(ui, "bun remove -g tool");
+        command(ui, "/bun/node_modules/tool");
 
         click(ui, app, command(ui, "Uninstall"));
         command(ui, "Uninstall tool?");

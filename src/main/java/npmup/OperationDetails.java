@@ -16,9 +16,12 @@ final class OperationDetails {
 
     private static final Object DIALOG = new Object();
     private static final Object SCROLL = new Object();
+    private final PathDisplay paths;
     private final List<String> log = new ArrayList<>();
     private @Nullable Result result;
     private boolean notifyResult;
+
+    OperationDetails(PathDisplay paths) { this.paths = paths; }
 
     void begin() {
         this.log.clear();
@@ -35,7 +38,9 @@ final class OperationDetails {
 
     @Nullable Result result() { return this.result; }
 
-    String latestLine(String fallback) { return this.log.isEmpty() ? fallback : this.log.getLast(); }
+    String latestLine(String fallback) {
+        return this.log.isEmpty() ? fallback : this.paths.formatText(this.log.getLast());
+    }
 
     boolean hasContent() { return this.result != null || !this.log.isEmpty(); }
 
@@ -60,7 +65,7 @@ final class OperationDetails {
             if (!lines.isEmpty()) {
                 var height = Math.min(260, ui.height() * 0.5f);
                 ui.scroll(SCROLL, height, new ScrollOptions(ScrollOptions.Scrollbar.HOVER, true), () -> {
-                    for (var line : lines) ui.paragraph(line, 13, ui.theme().text());
+                    for (var line : lines) ui.paragraph(this.paths.formatText(line), 13, ui.theme().text());
                 });
             }
             ui.row().fillWidth().gap(8).children(() -> {

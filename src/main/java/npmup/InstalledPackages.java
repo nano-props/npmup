@@ -25,6 +25,7 @@ final class InstalledPackages {
     private static final Object LIST = new Object();
     private static final Object DETAILS = new Object();
     private static final Object REMOVAL = new Object();
+    private final PathDisplay paths;
     private final BiConsumer<Ui, GlobalPackage> confirmUpdate;
     private final Consumer<GlobalPackage> removePackage;
     private GlobalPackage.@Nullable Key inspectedPackage;
@@ -33,10 +34,11 @@ final class InstalledPackages {
     private Messages messages;
     private PackageMenus menus;
 
-    InstalledPackages(Messages messages, PackageMenus menus, BiConsumer<Ui, GlobalPackage> confirmUpdate,
+    InstalledPackages(Messages messages, PackageMenus menus, PathDisplay paths, BiConsumer<Ui, GlobalPackage> confirmUpdate,
             Consumer<GlobalPackage> removePackage) {
         this.messages = messages;
         this.menus = menus;
+        this.paths = paths;
         this.confirmUpdate = confirmUpdate;
         this.removePackage = removePackage;
     }
@@ -139,7 +141,7 @@ final class InstalledPackages {
                 fields.add(new Ui.Detail(this.text("column.current"), this.version(item.current())));
                 fields.add(new Ui.Detail(this.text("column.target"), this.version(item.latest())));
                 if (details.license() != null) fields.add(new Ui.Detail(this.text("details.license"), details.license()));
-                if (details.path() != null) fields.add(new Ui.Detail(this.text("details.path"), details.path().toString()));
+                if (details.path() != null) fields.add(new Ui.Detail(this.text("details.path"), this.paths.format(details.path())));
                 ui.descriptionList(fields);
                 this.homepage(ui, details.homepage());
                 if (item.upgradable()) {

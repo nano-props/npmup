@@ -36,7 +36,7 @@ public final class Npmup implements App {
     private @Nullable PackageService packageService;
     private final SettingsDialog preferences;
     private final PackageScope scope = new PackageScope();
-    private final OperationDetails operationDetails = new OperationDetails();
+    private final OperationDetails operationDetails;
     private Messages messages;
     private final ExecutorService worker;
     private final ConcurrentLinkedQueue<Runnable> events = new ConcurrentLinkedQueue<>();
@@ -56,10 +56,12 @@ public final class Npmup implements App {
     private Npmup(Path home, ExecutorService worker) {
         this.home = home;
         this.worker = worker;
+        var paths = new PathDisplay(home);
+        this.operationDetails = new OperationDetails(paths);
         this.preferences = new SettingsDialog(Settings.path(home));
         this.messages = new Messages(this.preferences.current().language());
         var menus = new PackageMenus(this.messages);
-        this.installed = new InstalledPackages(this.messages, menus,
+        this.installed = new InstalledPackages(this.messages, menus, paths,
                 (ui, item) -> this.confirmUpdates(ui, List.of(item)), this::remove);
         this.updates = new PackageUpdates(this.messages, menus, this::confirmUpdates, this.installed::inspect);
         this.scope.refresh(List.of(), this.messages);
