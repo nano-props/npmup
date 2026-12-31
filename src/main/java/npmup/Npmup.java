@@ -1,7 +1,6 @@
 package npmup;
 
 import static npmup.AppPalette.METRICS;
-import static npmup.AppPalette.mark;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -232,7 +231,10 @@ public final class Npmup implements App {
     private void showStatus(Ui ui, AppPalette palette, Status status) {
         ui.row().height(SUMMARY_HEIGHT).padding(8).gap(8).rounded(6).background(palette.well()).children(() -> {
             var ink = status.icon() == Icons.WARNING ? palette.gold() : palette.blue();
-            mark(ui, 32, status.icon(), palette.highlight(), ink, this.operation == Operation.SCANNING);
+            ui.column().width(32).height(32).rounded(6).padding(8).background(palette.highlight()).children(() -> {
+                if (this.operation == Operation.SCANNING) ui.spinningIcon(status.icon(), 16, ink, 1.15);
+                else ui.icon(status.icon(), 16, ink);
+            });
             var details = this.text("operation.open");
             ui.column().fillWidth().children(() -> {
                 ui.label(status.title(), 13, true, ui.theme().text(), status.detail().isEmpty() ? 32 : 17);

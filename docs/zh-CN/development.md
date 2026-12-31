@@ -2,7 +2,7 @@
 
 [English](../development.md)
 
-在搭载 Apple 芯片的 Mac 上使用 JDK 25。niui 0.0.6 发布前，把 npmup 和 niui 源码放在同一父目录下，然后在 npmup 目录运行。
+在搭载 Apple 芯片的 Mac 上使用 JDK 25。要使用本地 niui 源码构建，把 npmup 和 niui 源码放在同一父目录下，然后在 npmup 目录运行。
 
 ```sh
 ./gradlew --include-build ../niui run

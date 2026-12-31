@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -60,7 +61,7 @@ final class PackageServiceTest {
         this.manager(PackageManager.NPM, """
                 case "$*" in
                     "list -g --depth=0 --json --long")
-                        echo '{"dependencies":{"npm-tool":{"version":"1.0.0"},"corepack":{"version":"1.0.0"},"npm-link":{"version":"1.0.0","_resolved":"file:../local"}}}';;
+                        echo '{"dependencies":{"npm-tool":{"version":"1.0.0"},"corepack":{"version":"1.0.0"},"npm-link":{"version":"1.0.0","_resolved":"file:../local"},"npm-alias":{"name":"@scope/actual","version":"1.0.0"}}}';;
                     "view npm-tool@latest version --json") echo '"1.1.0"';;
                     *) exit 9;;
                 esac
@@ -103,6 +104,8 @@ final class PackageServiceTest {
         assertEquals(GlobalPackage.SkipReason.PACKAGE_MANAGER, items.get("corepack").skip());
         assertEquals(GlobalPackage.SkipReason.CUSTOM_SOURCE, items.get("alias").skip());
         assertEquals(GlobalPackage.SkipReason.CUSTOM_SOURCE, items.get("npm-link").skip());
+        assertNull(items.get("alias").npmPage());
+        assertEquals(URI.create("https://www.npmjs.com/package/@scope/actual"), items.get("npm-alias").npmPage());
     }
 
     @Test

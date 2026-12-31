@@ -1,8 +1,10 @@
 package npmup;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.URI;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -17,14 +19,49 @@ final class InstalledPackagesTest {
     private static final Path HOME = Path.of("/Users/example");
 
     @Test
+    void npmPageSupportsScopedPackagesInstalledUnderAnAlias() {
+        var pm2 = GlobalPackage.installed(PackageManager.NPM, "pm2", "1.0.0", false);
+        var alias = GlobalPackage.installed(PackageManager.PNPM, "alias", "1.0.0", true)
+                .withDetails(new GlobalPackage.Details(null, null, null, null, List.of(), "@scope/tool"));
+        var unsupported = GlobalPackage.installed(PackageManager.BUN, "file:../tool", "1.0.0", true);
+
+        assertEquals(URI.create("https://www.npmjs.com/package/pm2"), pm2.npmPage());
+        assertEquals(URI.create("https://www.npmjs.com/package/@scope/tool"), alias.npmPage());
+        assertNull(unsupported.npmPage());
+    }
+
+    @Test
+    void groupsRowsByManagerThenSortsByName() {
+        var messages = new Messages(Settings.Language.ENGLISH);
+        var view = new InstalledPackages(messages, new PackageMenus(messages), new PathDisplay(HOME), (_, _) -> {}, _ -> {});
+        var rows = List.of(
+                GlobalPackage.installed(PackageManager.BUN, "a-bun", "1.0.0", false),
+                GlobalPackage.installed(PackageManager.NPM, "z-npm", "1.0.0", false),
+                GlobalPackage.installed(PackageManager.PNPM, "a-pnpm", "1.0.0", false),
+                GlobalPackage.installed(PackageManager.NPM, "b-npm", "1.0.0", false));
+        var ui = new Ui(new FixedFonts());
+        var palette = AppPalette.LIGHT;
+        assertTrue(ui.build(frame -> {
+            frame.theme(palette.theme());
+            view.show(frame, palette, rows, rows, 300, false);
+        }, new Input(), 520, 480));
+
+        var names = List.of("b-npm", "z-npm", "a-pnpm", "a-bun");
+        var labels = ui.commands().stream().map(InstalledPackagesTest::textCommand)
+                .filter(line -> line != null && line.x() < 230 && names.contains(line.text()))
+                .sorted(Comparator.comparing(Cmd.Text::y)).map(Cmd.Text::text).toList();
+        assertEquals(names, labels);
+    }
+
+    @Test
     void descriptionWrapsAndTheWholeRowRemainsInteractive() {
         var messages = new Messages(Settings.Language.ENGLISH);
         var view = new InstalledPackages(messages, new PackageMenus(messages), new PathDisplay(HOME), (_, _) -> {}, _ -> {});
         var first = GlobalPackage.installed(PackageManager.NPM, "first", "1.0.0", false);
         var second = GlobalPackage.installed(PackageManager.BUN, "second", "1.0.0", false)
                 .withDetails(new GlobalPackage.Details(Path.of("/bun/node_modules/second"),
-                        "A".repeat(50) + " END\nMiddle line\nLast line", null, null, List.of()));
-        var third = GlobalPackage.installed(PackageManager.NPM, "third", "1.0.0", false);
+                        "A".repeat(50) + " END\nMiddle line\nLast line", null, null, List.of(), null));
+        var third = GlobalPackage.installed(PackageManager.BUN, "third", "1.0.0", false);
         var packages = List.of(first, second, third);
         var palette = AppPalette.LIGHT;
         var ui = new Ui(new FixedFonts());
@@ -70,9 +107,9 @@ final class InstalledPackagesTest {
         var messages = new Messages(Settings.Language.ENGLISH);
         var view = new InstalledPackages(messages, new PackageMenus(messages), new PathDisplay(HOME), (_, _) -> {}, removed::add);
         var npm = GlobalPackage.installed(PackageManager.NPM, "tool", "1.0.0", false)
-                .withDetails(new GlobalPackage.Details(HOME.resolve("npm/tool"), null, null, null, List.of()));
+                .withDetails(new GlobalPackage.Details(HOME.resolve("npm/tool"), null, null, null, List.of(), null));
         var bun = GlobalPackage.installed(PackageManager.BUN, "tool", "2.0.0", false)
-                .withDetails(new GlobalPackage.Details(Path.of("/bun/node_modules/tool"), null, null, null, List.of()));
+                .withDetails(new GlobalPackage.Details(Path.of("/bun/node_modules/tool"), null, null, null, List.of(), null));
         var items = List.of(npm, bun);
         var palette = AppPalette.LIGHT;
         var ui = new Ui(new FixedFonts());
@@ -86,6 +123,7 @@ final class InstalledPackagesTest {
         assertTrue(ui.build(app, new Input(), 520, 480));
         command(ui, "~/npm/tool");
         command(ui, "npm uninstall -g tool");
+        command(ui, "View on npm");
         click(ui, app, 30, 65);
         command(ui, "bun remove -g tool");
         command(ui, "/bun/node_modules/tool");

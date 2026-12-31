@@ -8,6 +8,8 @@ npmup manages global npm, pnpm, and Bun packages on Apple silicon Macs. Browse i
 
 Use JDK 25. Run from the npmup directory.
 
+If the niui dependency is unpublished, follow the [local development guide](docs/development.md) for running, testing, and packaging.
+
 ```sh
 ./gradlew run
 ```

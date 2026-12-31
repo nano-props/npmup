@@ -8,6 +8,8 @@ npmup 用于在 Apple 芯片 Mac 上管理 npm、pnpm 和 Bun 全局包。可浏
 
 使用 JDK 25，在 npmup 目录运行。
 
+如果所需的 niui 版本尚未发布，按[本地开发指南](docs/zh-CN/development.md)启动、测试和打包。
+
 ```sh
 ./gradlew run
 ```

@@ -9,7 +9,7 @@ repositories {
 }
 
 dependencies {
-    implementation("io.github.cbdyzj:niui:0.0.6")
+    implementation("io.github.cbdyzj:niui:0.0.7")
     implementation("com.google.code.gson:gson:2.13.2")
     implementation("org.jspecify:jspecify:1.0.1")
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
@@ -27,6 +27,7 @@ tasks.withType<JavaCompile>().configureEach {
 
 tasks.test {
     useJUnitPlatform()
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
 tasks.processResources {

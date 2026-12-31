@@ -86,7 +86,7 @@ final class PackageCli {
                 || customSource(dependency.get("resolved")) || customSource(dependency.get("_resolved"))
                 || customSource(dependency.get("from")) || customSource(dependency.get("_from"))
                 || (this.manager == PackageManager.NPM && location != null && Files.isSymbolicLink(location));
-        var details = readDetails(location);
+        var details = readDetails(location, installedName);
         var item = GlobalPackage.installed(this.manager, name, version, custom).withDetails(details);
         if (this.manager != PackageManager.PNPM || item.skip() != null) return item;
 
@@ -134,11 +134,12 @@ final class PackageCli {
                 var path = root.resolve("node_modules").resolve(name);
                 if (optional.has(name) && Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) continue;
                 var manifest = readManifest(path);
+                var packageName = string(manifest.get("name"));
                 String spec = string(entry.getValue());
-                boolean custom = Files.isSymbolicLink(path) || !name.equals(string(manifest.get("name")))
+                boolean custom = Files.isSymbolicLink(path) || !name.equals(packageName)
                         || spec == null || !REGISTRY_SOURCE.matcher(spec).matches();
                 items.add(GlobalPackage.installed(this.manager, name, string(manifest.get("version")), custom)
-                        .withDetails(details(path, manifest)));
+                        .withDetails(details(path, manifest, packageName)));
             } catch (IOException | RuntimeException e) {
                 items.add(GlobalPackage.installed(this.manager, name, null, false).failed(e.toString()));
             }
@@ -150,16 +151,20 @@ final class PackageCli {
         return JsonParser.parseString(Files.readString(directory.resolve("package.json"))).getAsJsonObject();
     }
 
-    private static GlobalPackage.Details readDetails(@Nullable Path path) {
-        if (path == null) return GlobalPackage.Details.EMPTY;
-        try {
-            return details(path, readManifest(path));
-        } catch (IOException | RuntimeException e) {
-            return new GlobalPackage.Details(path, null, null, null, null);
+    private static GlobalPackage.Details readDetails(@Nullable Path path, @Nullable String reportedName) {
+        if (path != null) {
+            try {
+                var manifest = readManifest(path);
+                var manifestName = string(manifest.get("name"));
+                return details(path, manifest, manifestName == null ? reportedName : manifestName);
+            } catch (IOException | RuntimeException e) {
+                // The manager's inventory can still identify the package.
+            }
         }
+        return new GlobalPackage.Details(path, null, null, null, null, reportedName);
     }
 
-    private static GlobalPackage.Details details(Path path, JsonObject manifest) {
+    private static GlobalPackage.Details details(Path path, JsonObject manifest, @Nullable String packageName) {
         var declared = new TreeMap<String, String>();
         for (var field : List.of("dependencies", "optionalDependencies", "peerDependencies")) {
             var entries = manifest.get(field);
@@ -172,7 +177,7 @@ final class PackageCli {
         var dependencies = declared.entrySet().stream()
                 .map(entry -> new GlobalPackage.Dependency(entry.getKey(), entry.getValue())).toList();
         return new GlobalPackage.Details(path, string(manifest.get("description")), string(manifest.get("license")),
-                string(manifest.get("homepage")), dependencies);
+                string(manifest.get("homepage")), dependencies, packageName);
     }
 
     private static JsonObject dependencies(JsonObject root) {

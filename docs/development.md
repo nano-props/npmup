@@ -2,7 +2,7 @@
 
 [简体中文](zh-CN/development.md)
 
-Use JDK 25 on a Mac with Apple silicon. Until niui 0.0.6 is published, place the niui checkout alongside npmup. Then run from the npmup directory.
+Use JDK 25 on a Mac with Apple silicon. To build against local niui source, place the niui checkout alongside npmup. Then run from the npmup directory.
 
 ```sh
 ./gradlew --include-build ../niui run

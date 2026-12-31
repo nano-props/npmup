@@ -1,11 +1,11 @@
 package npmup;
 
 import static npmup.AppPalette.METRICS;
-import static npmup.AppPalette.mark;
 
 import java.io.IOException;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -20,6 +20,8 @@ import org.jspecify.annotations.Nullable;
 final class InstalledPackages {
     private static final float DETAILS_GAP = 14;
     private static final ScrollOptions LIST_SCROLL = new ScrollOptions(ScrollOptions.Scrollbar.HOVER, true);
+    private static final Comparator<GlobalPackage> LIST_ORDER = Comparator.comparing(GlobalPackage::manager)
+            .thenComparing(GlobalPackage::name);
 
     private static final Object SECTION = new Object();
     private static final Object LIST = new Object();
@@ -57,12 +59,13 @@ final class InstalledPackages {
 
     void show(Ui ui, AppPalette palette, List<GlobalPackage> rows, List<GlobalPackage> inventory, float height,
             boolean busy) {
-        var index = this.selectedIndex(rows);
-        var item = rows.get(index);
+        var ordered = rows.stream().sorted(LIST_ORDER).toList();
+        var index = this.selectedIndex(ordered);
+        var item = ordered.get(index);
         this.inspect(ui, item, index);
         var listWidth = Math.round(ui.availableWidth() * 0.45f);
         ui.key(SECTION, () -> ui.row().children(() -> {
-            ui.column().width(listWidth).children(() -> this.packageList(ui, palette, rows, height, busy));
+            ui.column().width(listWidth).children(() -> this.packageList(ui, palette, ordered, height, busy));
             ui.space(6);
             ui.column().width(1).height(height).background(ui.theme().border()).children(() -> {});
             ui.space(DETAILS_GAP);
@@ -91,7 +94,8 @@ final class InstalledPackages {
         var description = item.details().description();
         var subtitle = description == null || description.isBlank() ? this.statusText(item) : description;
         var action = ui.contextMenu(item.key(), menu.labels(), () -> {
-            if (ui.navItem(item.name(), subtitle, Icons.PACKAGE, palette.managerColor(item.manager()), detail,
+            var graphic = new Ui.LeadingGraphic.Image(palette.managerLogos().image(item.manager()));
+            if (ui.navItem(item.name(), subtitle, graphic, detail,
                     item.key().equals(this.inspectedPackage))) {
                 this.inspect(ui, item, index);
             }
@@ -125,7 +129,8 @@ final class InstalledPackages {
             ui.column().width(ui.availableWidth() - 12).children(() -> {
                 ui.space(6);
                 ui.row().gap(10).children(() -> {
-                    mark(ui, 42, Icons.PACKAGE, palette.highlight(), palette.managerColor(item.manager()));
+                    ui.column().width(42).height(42).rounded(6).padding(11).background(palette.highlight()).children(() ->
+                            ui.image(palette.managerLogos().image(item.manager()), 20, 20));
                     ui.column().children(() -> {
                         ui.label(item.name(), 20, true, ui.theme().text(), 24);
                         ui.label(this.statusText(item), 12, false, ui.theme().muted(), 18);
@@ -144,6 +149,8 @@ final class InstalledPackages {
                 if (details.path() != null) fields.add(new Ui.Detail(this.text("details.path"), this.paths.format(details.path())));
                 ui.descriptionList(fields);
                 this.homepage(ui, details.homepage());
+                var npmPage = item.npmPage();
+                if (npmPage != null) this.externalLink(ui, this.text("details.npm"), npmPage);
                 if (item.upgradable()) {
                     ui.space(6);
                     if (ui.button(this.text("confirm.apply"), ButtonVariant.SECONDARY, Icons.ARROW_UP, !busy)) {
@@ -191,7 +198,11 @@ final class InstalledPackages {
             return;
         }
         if (uri.getHost() == null || !("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))) return;
-        if (ui.button(this.text("details.homepage", uri.getHost()), ButtonVariant.LINK, Icons.EXTERNAL_LINK, true)) {
+        this.externalLink(ui, this.text("details.homepage", uri.getHost()), uri);
+    }
+
+    private void externalLink(Ui ui, String label, URI uri) {
+        if (ui.button(label, ButtonVariant.LINK, Icons.EXTERNAL_LINK, true)) {
             try {
                 new ProcessBuilder("/usr/bin/open", uri.toASCIIString()).start();
             } catch (IOException e) {
