@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-npmup 用于在 Apple 芯片 Mac 上检查和更新 npm、pnpm、Bun 全局包，支持浅色、深色和四种界面语言。
+npmup 用于在 Apple 芯片 Mac 上管理 npm、pnpm 和 Bun 全局包。可浏览已安装的软件包及其依赖详情，逐个卸载，或检查并应用更新。支持浅色、深色和四种界面语言。
 
 ## 启动
 
@@ -21,6 +21,6 @@ npmup 用于在 Apple 芯片 Mac 上检查和更新 npm、pnpm、Bun 全局包�
 open build/macos/NPMUP.app
 ```
 
-运行 `./gradlew test` 执行测试。
+运行 `./gradlew test` 执行测试，运行 `./gradlew -q run --args=--version` 查看 npmup 版本。
 
 同时开发 npmup 和 niui 时，参阅[开发指南](docs/zh-CN/development.md)。

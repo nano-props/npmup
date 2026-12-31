@@ -2,6 +2,7 @@ package npmup;
 
 import java.math.BigInteger;
 import java.util.regex.Pattern;
+import org.jspecify.annotations.Nullable;
 
 /// Compares the numeric components of stable semantic versions.
 record Version(BigInteger major, BigInteger minor, BigInteger patch, boolean prerelease) {
@@ -14,7 +15,7 @@ record Version(BigInteger major, BigInteger minor, BigInteger patch, boolean pre
             "^" + NUMBER + "\\." + NUMBER + "\\." + NUMBER
                     + "(-" + PRERELEASE_ID + "(?:\\." + PRERELEASE_ID + ")*)?(?:\\+" + IDENTIFIERS + ")?$");
 
-    static Version parse(String value) {
+    static @Nullable Version parse(@Nullable String value) {
         if (value == null) return null;
         var matcher = SEMVER.matcher(value);
         if (!matcher.matches()) return null;
@@ -22,7 +23,7 @@ record Version(BigInteger major, BigInteger minor, BigInteger patch, boolean pre
                 new BigInteger(matcher.group(3)), matcher.group(4) != null);
     }
 
-    UpdateKind upgradeKind(Version latest) {
+    @Nullable UpdateKind upgradeKind(Version latest) {
         if (this.prerelease || latest.prerelease) return null;
         int order = latest.major.compareTo(this.major);
         if (order != 0) return order > 0 ? UpdateKind.MAJOR : null;

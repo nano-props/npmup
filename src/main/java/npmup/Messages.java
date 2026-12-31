@@ -7,6 +7,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.PropertyResourceBundle;
 import java.util.ResourceBundle;
+import org.jspecify.annotations.Nullable;
 
 /// Formats text using the language chosen in the application.
 final class Messages {
@@ -23,7 +24,7 @@ final class Messages {
         }
     }
 
-    String get(String key, Object... values) {
+    String get(String key, @Nullable Object... values) {
         var text = this.bundle.getString(key);
         return values.length == 0 ? text : new MessageFormat(text, this.locale).format(values);
     }

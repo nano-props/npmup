@@ -2,13 +2,16 @@ plugins {
     application
 }
 
+version = providers.fileContents(layout.projectDirectory.file("VERSION")).asText.get().trim()
+
 repositories {
     mavenCentral()
 }
 
 dependencies {
-    implementation("io.github.cbdyzj:niui:0.0.5")
+    implementation("io.github.cbdyzj:niui:0.0.6")
     implementation("com.google.code.gson:gson:2.13.2")
+    implementation("org.jspecify:jspecify:1.0.1")
     testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
@@ -27,7 +30,7 @@ tasks.test {
 }
 
 tasks.processResources {
-    from("assets/AppIcon.png") {
+    from("VERSION") {
         into("npmup")
     }
 }

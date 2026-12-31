@@ -2,9 +2,7 @@
 
 [English](../development.md)
 
-在搭载 Apple 芯片的 Mac 上使用 JDK 25。在 npmup 目录运行 `./gradlew run` 时，Gradle 会从 Maven Central 读取 `build.gradle.kts` 指定的 niui 版本。
-
-同时开发 npmup 和 niui 时，把两份源码放在同一父目录下，然后在 npmup 目录运行。
+在搭载 Apple 芯片的 Mac 上使用 JDK 25。niui 0.0.6 发布前，把 npmup 和 niui 源码放在同一父目录下，然后在 npmup 目录运行。
 
 ```sh
 ./gradlew --include-build ../niui run
@@ -19,6 +17,6 @@
 ./build.sh --include-build ../niui
 ```
 
-省略 `--include-build ../niui` 即可恢复使用已发布的依赖。[Gradle 组合构建](https://docs.gradle.org/current/userguide/composite_builds.html)
+`build.gradle.kts` 指定的版本在 Maven Central 发布后，Gradle 即可直接解析该依赖。[Gradle 组合构建](https://docs.gradle.org/current/userguide/composite_builds.html)
 
-niui 0.0.5 在 Maven Central 发布前，请使用上述命令从本地源码构建。
+更新 [VERSION](../../VERSION) 可修改 npmup 的发行版本。Gradle 发行包、`--version` 和 macOS 应用包的显示版本均使用此文件。

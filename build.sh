@@ -36,6 +36,7 @@ mkdir -p "$(dirname "$binary")" "$(dirname "$app")"
     -o "$binary" \
     npmup.Npmup
 
+app_version=$("$binary" --version)
 staging=$(mktemp -d "$(dirname "$app")/.npmup.XXXXXX")
 trap 'rm -rf -- "$staging"' EXIT
 bundle="$staging/NPMUP.app"
@@ -49,9 +50,11 @@ done
 iconutil -c icns "$iconset" -o "$bundle/Contents/Resources/AppIcon.icns"
 
 install -m 755 "$binary" "$bundle/Contents/MacOS/npmup"
-install -m 644 assets/Info.plist "$bundle/Contents/Info.plist"
+plist="$bundle/Contents/Info.plist"
+install -m 644 assets/Info.plist "$plist"
+plutil -insert CFBundleShortVersionString -string "$app_version" "$plist"
 
-plutil -lint "$bundle/Contents/Info.plist"
+plutil -lint "$plist"
 codesign --force --sign - "$bundle"
 rm -rf -- "$app"
 mv -- "$bundle" "$app"

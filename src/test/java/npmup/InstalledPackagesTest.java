@@ -1,0 +1,128 @@
+package npmup;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import niui.App;
+import niui.Cmd;
+import niui.Input;
+import niui.Ui;
+import org.junit.jupiter.api.Test;
+
+final class InstalledPackagesTest {
+    @Test
+    void descriptionWrapsAndTheWholeRowRemainsInteractive() {
+        var messages = new Messages(Settings.Language.ENGLISH);
+        var view = new InstalledPackages(messages, new PackageMenus(messages), (_, _) -> {}, _ -> {});
+        var first = GlobalPackage.installed(PackageManager.NPM, "first", "1.0.0", false);
+        var second = GlobalPackage.installed(PackageManager.BUN, "second", "1.0.0", false)
+                .withDetails(new GlobalPackage.Details(Path.of("/bun/node_modules/second"),
+                        "A".repeat(50) + " END\nMiddle line\nLast line", null, null, List.of()));
+        var third = GlobalPackage.installed(PackageManager.NPM, "third", "1.0.0", false);
+        var packages = List.of(first, second, third);
+        var palette = AppPalette.LIGHT;
+        var ui = new Ui(new FixedFonts());
+        ui.reducedMotion(true);
+        App app = frame -> {
+            frame.theme(palette.theme());
+            view.show(frame, palette, packages, packages, 180, false);
+        };
+
+        assertTrue(ui.build(app, new Input(), 520, 480));
+        var lines = ui.commands().stream().map(InstalledPackagesTest::textCommand)
+                .filter(line -> line != null && line.x() < 230 && line.text().startsWith("A"))
+                .map(Cmd.Text::text).toList();
+        assertTrue(lines.size() > 1);
+        assertEquals("A".repeat(50) + "END", String.join("", lines).replace(" ", ""));
+        var lastLine = command(ui, "Last line");
+        assertTrue(lastLine.y() < command(ui, "third").y());
+
+        var rightClick = new Input();
+        rightClick.mouseX = lastLine.x() + 2;
+        rightClick.mouseY = lastLine.y() + 2;
+        rightClick.secondaryPressed = true;
+        assertTrue(ui.build(app, rightClick, 520, 480));
+        command(ui, "Copy package name");
+        var escape = new Input();
+        escape.key = Input.Key.ESCAPE;
+        assertTrue(ui.build(app, escape, 520, 480));
+
+        click(ui, app, lastLine);
+        command(ui, "bun remove -g second");
+
+        var wheel = new Input();
+        wheel.mouseX = 70;
+        wheel.mouseY = 90;
+        wheel.scrollY = -80;
+        assertTrue(ui.build(app, wheel, 520, 480));
+        assertTrue(command(ui, "Last line").y() < lastLine.y());
+    }
+
+    @Test
+    void removalConfirmationUsesTheInspectedManagerAndRequiresConfirmation() {
+        var removed = new ArrayList<GlobalPackage>();
+        var messages = new Messages(Settings.Language.ENGLISH);
+        var view = new InstalledPackages(messages, new PackageMenus(messages), (_, _) -> {}, removed::add);
+        var npm = GlobalPackage.installed(PackageManager.NPM, "tool", "1.0.0", false)
+                .withDetails(new GlobalPackage.Details(Path.of("/npm/node_modules/tool"), null, null, null, List.of()));
+        var bun = GlobalPackage.installed(PackageManager.BUN, "tool", "2.0.0", false)
+                .withDetails(new GlobalPackage.Details(Path.of("/bun/node_modules/tool"), null, null, null, List.of()));
+        var items = List.of(npm, bun);
+        var palette = AppPalette.LIGHT;
+        var ui = new Ui(new FixedFonts());
+        ui.reducedMotion(true);
+        App app = frame -> {
+            frame.theme(palette.theme());
+            view.show(frame, palette, items, items, 470, false);
+            view.confirmRemoval(frame, false);
+        };
+
+        assertTrue(ui.build(app, new Input(), 520, 480));
+        command(ui, "npm uninstall -g tool");
+        click(ui, app, 30, 65);
+        command(ui, "bun remove -g tool");
+
+        click(ui, app, command(ui, "Uninstall"));
+        command(ui, "Uninstall tool?");
+        assertTrue(removed.isEmpty());
+        click(ui, app, command(ui, "Cancel"));
+        assertTrue(removed.isEmpty());
+
+        click(ui, app, command(ui, "Uninstall"));
+        // The first matching button is in the modal, above the inspector footer.
+        click(ui, app, command(ui, "Uninstall"));
+        assertEquals(List.of(bun), removed);
+    }
+
+    private static Cmd.Text command(Ui ui, String text) {
+        return ui.commands().stream()
+                .map(InstalledPackagesTest::textCommand)
+                .filter(command -> command != null && command.text().equals(text))
+                .min(Comparator.comparing(Cmd.Text::y)).orElseThrow(() -> new AssertionError(text));
+    }
+
+    private static Cmd.Text textCommand(Cmd command) {
+        while (command instanceof Cmd.Clipped clip) command = clip.content();
+        return command instanceof Cmd.Text text ? text : null;
+    }
+
+    private static void click(Ui ui, App app, Cmd.Text text) {
+        click(ui, app, text.x() + text.w() / 2, text.y() + text.h() / 2);
+    }
+
+    private static void click(Ui ui, App app, float x, float y) {
+        var input = new Input();
+        input.mouseX = x;
+        input.mouseY = y;
+        input.down = input.pressed = true;
+        assertTrue(ui.build(app, input, 520, 480));
+        input.down = input.pressed = false;
+        input.released = true;
+        assertTrue(ui.build(app, input, 520, 480));
+        assertTrue(ui.build(app, new Input(), 520, 480));
+    }
+}

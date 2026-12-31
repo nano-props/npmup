@@ -10,7 +10,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 /// Finds and runs commands with a fixed working directory and environment.
@@ -49,7 +48,7 @@ final class CommandLauncher {
             var process = builder.redirectOutput(output.stdout.toFile()).redirectError(output.stderr.toFile()).start();
             try {
                 process.getOutputStream().close();
-                if (!process.waitFor(timeout.toNanos(), TimeUnit.NANOSECONDS)) {
+                if (!process.waitFor(timeout)) {
                     throw new IOException(executable.getFileName() + " timed out");
                 }
                 if (process.exitValue() != 0) {
@@ -63,7 +62,7 @@ final class CommandLauncher {
             } finally {
                 if (process.isAlive()) {
                     process.descendants().forEach(ProcessHandle::destroyForcibly);
-                    process.destroyForcibly().waitFor(1, TimeUnit.SECONDS);
+                    process.destroyForcibly().waitFor(Duration.ofSeconds(1));
                 }
             }
         }

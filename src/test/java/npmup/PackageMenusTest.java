@@ -1,8 +1,7 @@
 package npmup;
 
-import static npmup.PackageMenus.Action.CLEAR_ALL;
-import static npmup.PackageMenus.Action.CLEAR_VISIBLE;
-import static npmup.PackageMenus.Action.SELECT_VISIBLE;
+import static npmup.PackageMenus.Action.COPY_NAME;
+import static npmup.PackageMenus.Action.UPDATE_PACKAGE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
@@ -11,12 +10,10 @@ import org.junit.jupiter.api.Test;
 
 final class PackageMenusTest {
     @Test
-    void offersActionsThatMatchTheVisibleAndGlobalSelection() {
+    void offersUpdateOnlyWhenThePackageCanBeUpdated() {
         var menus = new PackageMenus(new Messages(Settings.Language.ENGLISH));
-        assertEquals(List.of(SELECT_VISIBLE), menus.selection(2, 0, false).actions());
-        assertEquals(List.of(SELECT_VISIBLE, CLEAR_ALL), menus.selection(2, 1, false).actions());
-        assertEquals(List.of(CLEAR_VISIBLE, CLEAR_ALL), menus.selection(2, 3, true).actions());
-        assertEquals(List.of(CLEAR_ALL), menus.selection(2, 2, true).actions());
-        assertSame(menus.selection(2, 2, true).labels(), menus.selection(0, 2, false).labels());
+        assertEquals(List.of(COPY_NAME), menus.packageRow(false).actions());
+        assertEquals(List.of(COPY_NAME, UPDATE_PACKAGE), menus.packageRow(true).actions());
+        assertSame(menus.packageRow(true).labels(), menus.packageRow(true).labels());
     }
 }

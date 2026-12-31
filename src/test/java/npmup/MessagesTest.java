@@ -18,8 +18,8 @@ final class MessagesTest {
             var translations = language == Settings.Language.ENGLISH ? base : read("_" + language.tag);
             assertEquals(base.keySet(), translations.keySet(), language.tag);
             var messages = new Messages(language);
-            assertEquals(labels[language.ordinal()], messages.get("nav.settings"));
-            var result = messages.get("activity.result", 4, 1);
+            assertEquals(labels[language.ordinal()], messages.get("settings.title"));
+            var result = messages.get("operation.result", 4, 1);
             assertFalse(result.contains("{"));
             assertTrue(result.contains("4") && result.contains("1"));
         }

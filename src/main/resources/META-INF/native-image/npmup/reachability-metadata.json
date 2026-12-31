@@ -1,6 +1,6 @@
 {
   "resources": [
-    { "glob": "npmup/AppIcon.png" },
+    { "glob": "npmup/VERSION" },
     { "glob": "npmup/strings*.properties" }
   ]
 }

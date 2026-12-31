@@ -2,9 +2,7 @@
 
 [简体中文](zh-CN/development.md)
 
-Use JDK 25 on a Mac with Apple silicon. From the npmup directory, `./gradlew run` uses the niui release declared in `build.gradle.kts` from Maven Central.
-
-To develop npmup and niui together, place the niui checkout alongside npmup. Then run from the npmup directory.
+Use JDK 25 on a Mac with Apple silicon. Until niui 0.0.6 is published, place the niui checkout alongside npmup. Then run from the npmup directory.
 
 ```sh
 ./gradlew --include-build ../niui run
@@ -19,6 +17,6 @@ Use the same option to run the tests or package the native app. Packaging requir
 ./build.sh --include-build ../niui
 ```
 
-Omit `--include-build ../niui` to use the published dependencies again. [Gradle composite builds](https://docs.gradle.org/current/userguide/composite_builds.html)
+Once the version declared in `build.gradle.kts` is available on Maven Central, Gradle can resolve it without a sibling checkout. [Gradle composite builds](https://docs.gradle.org/current/userguide/composite_builds.html)
 
-Use the local niui checkout until version 0.0.5 is available on Maven Central.
+Update [VERSION](../VERSION) to change the npmup release version. Gradle distributions, `--version`, and the macOS bundle's display version use this file.

@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-npmup checks and updates global npm, pnpm, and Bun packages on Apple silicon Macs. It supports light and dark appearance and four languages.
+npmup manages global npm, pnpm, and Bun packages on Apple silicon Macs. Browse installed packages and their dependency details, uninstall individual packages, or apply available updates. It supports light and dark appearance and four languages.
 
 ## Run
 
@@ -21,6 +21,6 @@ Use GraalVM for JDK 25 with Native Image.
 open build/macos/NPMUP.app
 ```
 
-Run `./gradlew test` for the tests.
+Run `./gradlew test` for the tests. Run `./gradlew -q run --args=--version` to print the npmup version.
 
 See the [development guide](docs/development.md) to work on npmup and niui together.

@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -25,6 +26,10 @@ final class PackageService {
     }
 
     Scan scan() throws InterruptedException, ExecutionException {
+        return this.scan(_ -> {});
+    }
+
+    Scan scan(Consumer<Scan> inventoryReady) throws InterruptedException, ExecutionException {
         var available = this.discover();
         var items = new ArrayList<GlobalPackage>();
         var errors = new ArrayList<String>();
@@ -40,8 +45,10 @@ final class PackageService {
                 }
             }
 
+            var managers = List.copyOf(available.keySet());
+            inventoryReady.accept(new Scan(List.copyOf(items), List.copyOf(errors), managers));
             var checks = items.stream().map(item ->
-                    pool.submit(() -> check(item, available.get(item.manager())))).toList();
+                    pool.submit(() -> check(item, Objects.requireNonNull(available.get(item.manager()))))).toList();
             items.clear();
             for (var task : checks) {
                 var item = task.get();
@@ -50,7 +57,7 @@ final class PackageService {
                     errors.add(item.manager().command + " " + item.name() + "  " + item.error());
                 }
             }
-            return new Scan(List.copyOf(items), List.copyOf(errors), List.copyOf(available.keySet()));
+            return new Scan(List.copyOf(items), List.copyOf(errors), managers);
         } finally {
             pool.shutdownNow();
             pool.close();
@@ -82,6 +89,22 @@ final class PackageService {
         return new Upgrade(succeeded, List.copyOf(failures));
     }
 
+    void remove(GlobalPackage item) throws IOException, InterruptedException {
+        if (!item.removable()) throw new IOException("Cannot remove this installation");
+        var cli = this.discover().get(item.manager());
+        if (cli == null) throw new IOException("Executable not found: " + item.manager().command);
+        var installed = cli.inventory().stream().filter(candidate -> candidate.name().equals(item.name())).findFirst()
+                .orElseThrow(() -> new IOException("Package is no longer installed"));
+        if (!installed.removable() || !Objects.equals(item.current(), installed.current()) || item.skip() != installed.skip()
+                || !Objects.equals(item.details().path(), installed.details().path())) {
+            throw new IOException("Installation changed. Check installed packages again");
+        }
+        cli.remove(item.name());
+        if (cli.inventory().stream().anyMatch(candidate -> candidate.name().equals(item.name()))) {
+            throw new IOException("Package is still installed");
+        }
+    }
+
     private Map<PackageManager, PackageCli> discover() {
         var available = new EnumMap<PackageManager, PackageCli>(PackageManager.class);
         for (var manager : PackageManager.values()) {
@@ -94,28 +117,36 @@ final class PackageService {
     private static GlobalPackage check(GlobalPackage item, PackageCli cli) throws InterruptedException {
         if (item.skip() != null || item.error() != null) return item;
         try {
+            var current = Version.parse(item.current());
+            if (current == null) throw new IOException("Could not read the installed version");
             String latest = cli.latest(item.name());
             var version = Version.parse(latest);
-            if (version == null) throw new IOException("Could not read the latest version");
-            return item.checked(latest, Version.parse(item.current()).upgradeKind(version));
+            if (latest == null || version == null) throw new IOException("Could not read the latest version");
+            return item.checked(latest, current.upgradeKind(version));
         } catch (IOException | RuntimeException e) {
-            return item.failed(e.getMessage() == null ? e.toString() : e.getMessage());
+            return item.checkFailed(e.getMessage() == null ? e.toString() : e.getMessage());
         }
     }
 
     private static void install(PackageCli cli, GlobalPackage item) throws IOException, InterruptedException {
-        var current = Version.parse(item.current());
-        var latest = Version.parse(item.latest());
+        var currentText = item.current();
+        var latestText = item.latest();
+        var current = Version.parse(currentText);
+        var latest = Version.parse(latestText);
         if (!item.upgradable() || !GlobalPackage.validName(item.name())
-                || current == null || latest == null || item.kind() != current.upgradeKind(latest)) {
+                || currentText == null || latestText == null || current == null || latest == null
+                || item.kind() != current.upgradeKind(latest)) {
             throw new IOException("The update is no longer valid");
         }
-        verify(cli, item.name(), item.current());
-        cli.install(item.name(), item.latest());
-        verify(cli, item.name(), item.latest());
+        var installed = verify(cli, item.name(), currentText);
+        if (!Objects.equals(item.details().path(), installed.details().path())) {
+            throw new IOException("Installation changed. Check installed packages again");
+        }
+        cli.install(item.name(), latestText);
+        verify(cli, item.name(), latestText);
     }
 
-    private static void verify(PackageCli cli, String name, String expected) throws IOException, InterruptedException {
+    private static GlobalPackage verify(PackageCli cli, String name, String expected) throws IOException, InterruptedException {
         var installed = cli.inventory().stream().filter(item -> item.name().equals(name)).findFirst()
                 .orElseThrow(() -> new IOException("Could not verify the installation location"));
         if (installed.error() != null) throw new IOException(installed.error());
@@ -123,5 +154,6 @@ final class PackageService {
         if (!expected.equals(installed.current())) {
             throw new IOException("Expected version " + expected + ", found " + installed.current());
         }
+        return installed;
     }
 }
