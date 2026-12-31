@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import niui.ButtonVariant;
 import niui.ChoiceList;
+import niui.Container.Alignment;
 import niui.Niui;
 import niui.Tone;
 import niui.Ui;
@@ -18,13 +19,15 @@ final class SettingsDialog {
             .map(language -> language.label).toList());
 
     private final Path path;
+    private final String version;
     private static final Object DIALOG = new Object();
     private static final Object LANGUAGE = new Object();
     private Settings settings;
     private String settingsError = "";
 
-    SettingsDialog(Path path) {
+    SettingsDialog(Path path, String version) {
         this.path = path;
+        this.version = version;
         try {
             this.settings = Settings.load(path);
         } catch (IOException e) {
@@ -55,8 +58,9 @@ final class SettingsDialog {
                 languageChanged.run();
             }
             if (!this.settingsError.isEmpty()) ui.alert(messages.get(this.settingsError), Tone.WARNING);
-            ui.row().fillWidth().children(() -> {
+            ui.row().fillWidth().alignItems(Alignment.CENTER).children(() -> {
                 var close = messages.get("dialog.close");
+                ui.text(this.version);
                 ui.spacer();
                 if (ui.button(close, ButtonVariant.SECONDARY)) ui.closeDialog(DIALOG);
             });

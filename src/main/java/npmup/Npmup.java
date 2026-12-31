@@ -53,12 +53,12 @@ public final class Npmup implements App {
     private String scanError = "";
     private boolean resetScroll;
 
-    private Npmup(Path home, ExecutorService worker) {
+    private Npmup(Path home, ExecutorService worker, String version) {
         this.home = home;
         this.worker = worker;
         var paths = new PathDisplay(home);
         this.operationDetails = new OperationDetails(paths);
-        this.preferences = new SettingsDialog(Settings.path(home));
+        this.preferences = new SettingsDialog(Settings.path(home), version);
         this.messages = new Messages(this.preferences.current().language());
         var menus = new PackageMenus(this.messages);
         this.installed = new InstalledPackages(this.messages, menus, paths,
@@ -68,16 +68,18 @@ public final class Npmup implements App {
     }
 
     public static void main(String[] args) throws IOException {
+        String version;
+        try (var resource = Npmup.class.getResourceAsStream("VERSION")) {
+            if (resource == null) throw new IOException("Missing npmup/VERSION");
+            version = new String(resource.readAllBytes(), StandardCharsets.UTF_8).strip();
+        }
         if (args.length == 1 && args[0].equals("--version")) {
-            try (var resource = Npmup.class.getResourceAsStream("VERSION")) {
-                if (resource == null) throw new IOException("Missing npmup/VERSION");
-                IO.println(new String(resource.readAllBytes(), StandardCharsets.UTF_8).strip());
-            }
+            IO.println(version);
             return;
         }
         try (var worker = Executors.newSingleThreadExecutor()) {
             var home = Path.of(System.getProperty("user.home"));
-            var app = new Npmup(home, worker);
+            var app = new Npmup(home, worker, version);
             var trafficLights = new Niui.TrafficLights(WINDOW_INSET + 14, WINDOW_INSET + WINDOW_BAR_HEIGHT / 2);
             var window = new Niui.WindowOptions("npmup", 1080, 696, 760, 520, Niui.WindowStyle.MATERIAL, trafficLights);
             try {
