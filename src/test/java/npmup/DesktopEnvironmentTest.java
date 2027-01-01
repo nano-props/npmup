@@ -2,6 +2,7 @@ package npmup;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -15,6 +16,7 @@ final class DesktopEnvironmentTest {
 
     @Test
     void usesTheSameShellEnvironmentForDiscoveryAndExecution() throws Exception {
+        assumeTrue(Files.isExecutable(Path.of("/bin/zsh")), "Requires /bin/zsh");
         Files.writeString(this.home.resolve(".zshrc"), """
                 printf 'startup banner\n'
                 export PNPM_HOME="$ZDOTDIR/tools with spaces"

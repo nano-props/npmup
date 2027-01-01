@@ -34,7 +34,7 @@ mkdir -p "$(dirname "$binary")" "$(dirname "$app")"
     -H:IncludeLocales=en,zh,ja,ko \
     -cp "$classpath" \
     -o "$binary" \
-    npmup.Npmup
+    npmup.Main
 
 app_version=$("$binary" --version)
 staging=$(mktemp -d "$(dirname "$app")/.npmup.XXXXXX")

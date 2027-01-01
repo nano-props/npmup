@@ -10,7 +10,10 @@ import niui.Cmd;
 import niui.Input;
 import niui.Ui;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
+@EnabledOnOs(value = OS.MAC, disabledReason = "Niui decodes package logos with macOS native libraries")
 final class PackageUpdatesTest {
     @Test
     void refreshingTheQueueDoesNotCarryASelectionToANewTargetVersion() {

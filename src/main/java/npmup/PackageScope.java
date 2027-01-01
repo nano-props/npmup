@@ -13,6 +13,8 @@ final class PackageScope {
     private List<PackageManager> available = List.of();
     private ChoiceList labels = ChoiceList.of();
 
+    List<PackageManager> available() { return this.available; }
+
     void refresh(List<PackageManager> available, Messages messages) {
         var previous = this.manager();
         this.available = List.copyOf(available);

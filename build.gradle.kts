@@ -37,6 +37,6 @@ tasks.processResources {
 }
 
 application {
-    mainClass = "npmup.Npmup"
+    mainClass = "npmup.Main"
     applicationDefaultJvmArgs = listOf("-XstartOnFirstThread", "--enable-native-access=ALL-UNNAMED")
 }

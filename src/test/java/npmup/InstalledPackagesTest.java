@@ -14,6 +14,8 @@ import niui.Cmd;
 import niui.Input;
 import niui.Ui;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 final class InstalledPackagesTest {
     private static final Path HOME = Path.of("/Users/example");
@@ -31,6 +33,7 @@ final class InstalledPackagesTest {
     }
 
     @Test
+    @EnabledOnOs(value = OS.MAC, disabledReason = "Niui decodes package logos with macOS native libraries")
     void groupsRowsByManagerThenSortsByName() {
         var messages = new Messages(Settings.Language.ENGLISH);
         var view = new InstalledPackages(messages, new PackageMenus(messages), new PathDisplay(HOME), (_, _) -> {}, _ -> {});
@@ -54,6 +57,7 @@ final class InstalledPackagesTest {
     }
 
     @Test
+    @EnabledOnOs(value = OS.MAC, disabledReason = "Niui decodes package logos with macOS native libraries")
     void descriptionWrapsAndTheWholeRowRemainsInteractive() {
         var messages = new Messages(Settings.Language.ENGLISH);
         var view = new InstalledPackages(messages, new PackageMenus(messages), new PathDisplay(HOME), (_, _) -> {}, _ -> {});
@@ -102,6 +106,7 @@ final class InstalledPackagesTest {
     }
 
     @Test
+    @EnabledOnOs(value = OS.MAC, disabledReason = "Niui decodes package logos with macOS native libraries")
     void removalConfirmationUsesTheInspectedManagerAndRequiresConfirmation() {
         var removed = new ArrayList<GlobalPackage>();
         var messages = new Messages(Settings.Language.ENGLISH);
