@@ -8,16 +8,24 @@ public final class Main {
     private Main() {}
 
     public static void main(String[] args) throws IOException {
-        String version;
-        try (var resource = Main.class.getResourceAsStream("VERSION")) {
-            if (resource == null) throw new IOException("Missing npmup/VERSION");
-            version = new String(resource.readAllBytes(), StandardCharsets.UTF_8).strip();
-        }
+        var version = readVersion();
         if (args.length == 1 && args[0].equals("--version")) {
             IO.println(version);
             return;
         }
-        try (var window = new MainWindow(Path.of(System.getProperty("user.home")), version)) {
+        launchDesktop(version);
+    }
+
+    private static String readVersion() throws IOException {
+        try (var resource = Main.class.getResourceAsStream("VERSION")) {
+            if (resource == null) throw new IOException("Missing npmup/VERSION");
+            return new String(resource.readAllBytes(), StandardCharsets.UTF_8).strip();
+        }
+    }
+
+    private static void launchDesktop(String version) {
+        var home = Path.of(System.getProperty("user.home"));
+        try (var window = new MainWindow(home, version)) {
             window.run();
         }
     }
